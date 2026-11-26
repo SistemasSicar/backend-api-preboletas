@@ -12,7 +12,7 @@
           "Sesión"
         ],
         "summary": "Quién soy (al iniciar sesión y al renovar el token)",
-        "description": "Lo llama el panel (o la app) al iniciar sesión y al renovar el token. Reconoce al colaborador\nLEYENDO la base (por su cuenta de Microsoft o, si aún no se vincula, por su correo) y devuelve su\nperfil, roles, permisos por unidad y canales de aviso. No depende de CoreAPI: la vinculación y la\ncopia de roles se le piden a CoreAPI en segundo plano, sin esperar su respuesta.\n403 `sin_vinculacion` si la cuenta no está dada de alta como colaborador.",
+        "description": "Lo llama el panel (o la app) al iniciar sesión y al renovar el token. Reconoce al colaborador\nLEYENDO la base (por su cuenta de Microsoft o, si aún no se vincula, por su correo) y devuelve su\nperfil, roles, permisos por unidad y canales de aviso. No depende de CoreAPI: la vinculación y la\ncopia de roles se le piden a CoreAPI en segundo plano, sin esperar su respuesta, reenviándole\nel mismo token del usuario (CoreAPI toma de él a la persona).\n403 `sin_vinculacion` si la cuenta no está dada de alta como colaborador.",
         "operationId": "yo_yo_get",
         "responses": {
           "200": {
@@ -3415,6 +3415,77 @@
             }
           }
         }
+      }
+    },
+    "/precios-hoy": {
+      "get": {
+        "tags": [
+          "Configuración"
+        ],
+        "summary": "Precio de hoy de cada unidad (resumen)",
+        "description": "Las unidades donde puedes definir el precio del día (Admin todas; si no, las de tu permiso\nprecios_diarios), cada una con sus frutas que YA tienen precio hoy. Solo lee la base: no consulta\nDataverse, por eso es rápida. El detalle completo de una unidad está en `/unidades/{id}/precios`.",
+        "operationId": "precios_hoy_precios_hoy_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PreciosHoyUnidad"
+                  },
+                  "type": "array",
+                  "title": "Response Precios Hoy Precios Hoy Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, vencido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin el rol o el permiso necesario.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe o no es visible para tu rol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/unidades/{unidad_id}/precios": {
@@ -8912,6 +8983,77 @@
         ],
         "title": "PrecioFruta"
       },
+      "PrecioHoy": {
+        "properties": {
+          "producto_codigo": {
+            "type": "string",
+            "title": "Producto Codigo"
+          },
+          "producto_nombre": {
+            "type": "string",
+            "title": "Producto Nombre"
+          },
+          "precio_kg": {
+            "type": "number",
+            "title": "Precio Kg"
+          },
+          "tipo_pago_id": {
+            "type": "integer",
+            "title": "Tipo Pago Id"
+          },
+          "tipo_pago": {
+            "type": "string",
+            "title": "Tipo Pago"
+          },
+          "tipo_pago_clave": {
+            "type": "string",
+            "title": "Tipo Pago Clave"
+          }
+        },
+        "type": "object",
+        "required": [
+          "producto_codigo",
+          "producto_nombre",
+          "precio_kg",
+          "tipo_pago_id",
+          "tipo_pago",
+          "tipo_pago_clave"
+        ],
+        "title": "PrecioHoy"
+      },
+      "PreciosHoyUnidad": {
+        "properties": {
+          "unidad_negocio_id": {
+            "type": "integer",
+            "title": "Unidad Negocio Id"
+          },
+          "unidad": {
+            "type": "string",
+            "title": "Unidad"
+          },
+          "fecha": {
+            "type": "string",
+            "format": "date",
+            "title": "Fecha"
+          },
+          "frutas": {
+            "items": {
+              "$ref": "#/components/schemas/PrecioHoy"
+            },
+            "type": "array",
+            "title": "Frutas",
+            "description": "Solo las frutas que ya tienen precio hoy. Vacía = sin definir."
+          }
+        },
+        "type": "object",
+        "required": [
+          "unidad_negocio_id",
+          "unidad",
+          "fecha",
+          "frutas"
+        ],
+        "title": "PreciosHoyUnidad"
+      },
       "PreciosUnidad": {
         "properties": {
           "unidad_negocio_id": {
@@ -9958,6 +10100,11 @@
           "avisos_sin_leer": {
             "type": "integer",
             "title": "Avisos Sin Leer"
+          },
+          "kg_recibidos_hoy": {
+            "type": "number",
+            "title": "Kg Recibidos Hoy",
+            "description": "Peso neto de las boletas completadas hoy (hora de México) en las preboletas que puedes ver."
           }
         },
         "type": "object",
@@ -9965,7 +10112,8 @@
           "incidencias",
           "conciliaciones",
           "propuestas",
-          "avisos_sin_leer"
+          "avisos_sin_leer",
+          "kg_recibidos_hoy"
         ],
         "title": "Resumen"
       },
