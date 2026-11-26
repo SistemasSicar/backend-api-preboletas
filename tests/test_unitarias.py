@@ -216,3 +216,21 @@ def test_push_expo_usa_canal_avisos_y_prioridad_alta(monkeypatch: pytest.MonkeyP
         assert mensaje["channelId"] == "avisos" == expo_push.CANAL_ANDROID
         assert mensaje["priority"] == "high"
         assert mensaje["data"] == {"preboleta_id": 5}
+
+
+# ----------------------------------------------------------------------
+# Producción: sin Swagger, ReDoc ni el esquema OpenAPI
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize("ruta", ["/openapi.json", "/docs", "/redoc"])
+def test_documentacion_apagada_en_produccion(ruta: str) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.config import Entorno
+    from app.main import crear_app
+
+    base = configuracion("postgresql://sin-uso")
+    # Sin `with`: no corre el ciclo de vida (no necesita base de datos).
+    produccion = TestClient(crear_app(base.model_copy(update={"entorno": Entorno.PRODUCCION})))
+    assert produccion.get(ruta).status_code == 404
+    desarrollo = TestClient(crear_app(base.model_copy(update={"entorno": Entorno.DESARROLLO})))
+    assert desarrollo.get(ruta).status_code == 200
