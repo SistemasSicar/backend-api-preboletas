@@ -52,10 +52,13 @@ class Servicios:
         if self.sincronizador is None:
             self.sincronizador = SincronizadorCore(self.core)
 
-    def sincronizar_cuenta(self, identidad: IdentidadToken) -> None:
-        """Pide a CoreAPI, sin esperar, que guarde el vínculo, el nombre y la copia de roles."""
+    def sincronizar_cuenta(self, identidad: IdentidadToken, token: str) -> None:
+        """
+        Pide a CoreAPI, sin esperar, que guarde el vínculo, el nombre y la copia de roles.
+        `token`: access token crudo del usuario; CoreAPI toma a la persona de él (nunca se registra).
+        """
         if self.sincronizador is not None:
-            self.sincronizador.programar(identidad)
+            self.sincronizador.programar(identidad, token)
 
 
 def obtener_servicios(request: Request) -> Servicios:
@@ -84,6 +87,22 @@ def identidad_actual(
 
 
 IdentidadActual = Annotated[IdentidadToken, Depends(identidad_actual)]
+
+
+def token_usuario(
+    _identidad: IdentidadActual,
+    credenciales: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> str:
+    """
+    Token crudo que ya validó `identidad_actual` en esta misma petición (FastAPI reutiliza `_bearer`).
+    Solo para reenviarlo a CoreAPI; nunca se guarda ni se escribe en el log.
+    """
+    if credenciales is None:  # No pasa: identidad_actual ya lo exigió.
+        raise NoAutenticado("Falta el encabezado Authorization: Bearer <token>.")
+    return credenciales.credentials
+
+
+TokenUsuario = Annotated[str, Depends(token_usuario)]
 
 
 def usuario_actual(servicios: ServiciosDep, identidad: IdentidadActual) -> Usuario:

@@ -4,6 +4,9 @@ Cliente de CoreAPI. Preboletas no puede escribir en `core`, por eso se lo pide a
 - `POST /internas/acceso/verificar`: en `GET /yo` (inicio de sesión del panel o de la app). CoreAPI
   vincula la cuenta de Microsoft con su colaborador (la primera vez, por correo), actualiza su nombre
   y correo y reemplaza su copia de roles de Preboletas en core.colaborador_acceso.
+  Además de la llave (X-Api-Key) se reenvía el access token del usuario (Authorization: Bearer), el
+  mismo que esta API acaba de validar: CoreAPI toma a la persona del token, no del cuerpo (H1). El token
+  NUNCA se escribe en el log ni se guarda.
 - `POST /internas/boletas/{folio}/actualizar`: botón "Actualizar boleta". CoreAPI lee la boleta en vivo
   de Dataverse y la guarda en core.boletas con las mismas reglas que Power Automate.
 """
@@ -17,7 +20,14 @@ from urllib.parse import quote
 import httpx
 
 from app.config import CLAVE_APP, Configuracion
-from app.errores import AccesoDenegado, Conflicto, ErrorServicioExterno, NoEncontrado, ServicioNoDisponible
+from app.errores import (
+    AccesoDenegado,
+    Conflicto,
+    ErrorServicioExterno,
+    NoAutenticado,
+    NoEncontrado,
+    ServicioNoDisponible,
+)
 from app.seguridad.token import IdentidadToken
 
 log = logging.getLogger(__name__)
@@ -29,8 +39,8 @@ TIMEOUT_ACTUALIZAR_BOLETA = 30.0
 class VerificadorAcceso(Protocol):
     """Contrato (las pruebas lo sustituyen)."""
 
-    def verificar(self, identidad: IdentidadToken) -> int:
-        """Vincula la cuenta y devuelve el id del colaborador."""
+    def verificar(self, identidad: IdentidadToken, token: str) -> int:
+        """Vincula la cuenta (con el token crudo del usuario) y devuelve el id del colaborador."""
         ...
 
 
@@ -46,7 +56,9 @@ class ClienteCoreApi:
     def __init__(self, cfg: Configuracion) -> None:
         self._cfg = cfg
 
-    def verificar(self, identidad: IdentidadToken) -> int:
+    def verificar(self, identidad: IdentidadToken, token: str) -> int:
+        # CoreAPI toma a la persona del token. Los demás campos solo los usa un CoreAPI que aún no valida
+        # el token (transición, docs/propuesta-verificar-con-token.md §7); uno actualizado los ignora.
         cuerpo = {
             "app": CLAVE_APP,
             "entra_oid": identidad.entra_oid,
@@ -58,7 +70,10 @@ class ClienteCoreApi:
             r = httpx.post(
                 f"{self._cfg.core_url}/internas/acceso/verificar",
                 json=cuerpo,
-                headers={"X-Api-Key": self._cfg.core_api_key.get_secret_value()},
+                headers={
+                    "X-Api-Key": self._cfg.core_api_key.get_secret_value(),
+                    "Authorization": f"Bearer {token}",
+                },
                 timeout=self._cfg.core_timeout_segundos,
             )
         except httpx.HTTPError as exc:
@@ -80,10 +95,21 @@ class ClienteCoreApi:
                 "Tu correo de Microsoft ya pertenece a otro colaborador. Lo resuelve un administrador.",
                 codigo="correo_duplicado",
             )
-        # 400 app_desconocida, 401 llave_invalida, 403 llave_otra_app: configuración del servidor.
+        if r.status_code == 401 and codigo == "token_expirado":
+            # Normal si la sincronización se atrasó: se reintenta en el siguiente login con un token nuevo.
+            raise NoAutenticado("El token del usuario venció antes de sincronizar con CoreAPI.", codigo=codigo)
+        if r.status_code >= 500:
+            # CoreAPI sin base o sin las llaves de Microsoft: transitorio, no es de configuración.
+            log.warning("CoreAPI no pudo verificar la cuenta: HTTP %s %s", r.status_code, codigo)
+            raise ServicioNoDisponible(
+                "No se pudo verificar tu cuenta: CoreAPI no está disponible.", codigo="core_no_disponible"
+            )
+        # 400 app_desconocida, 401 llave_invalida / token_audiencia / token_invalido / token_sin_permiso,
+        # 403 llave_otra_app / sin_correo: configuración del servidor o del registro en Entra ID.
         log.error("CoreAPI rechazó la verificación: HTTP %s %s", r.status_code, codigo)
         raise ErrorServicioExterno(
-            f"CoreAPI rechazó la verificación ({codigo}). Revisa CORE_API_KEY y la app en core.apps.",
+            f"CoreAPI rechazó la verificación ({codigo}). Revisa CORE_API_KEY, la app en core.apps y "
+            "CLIENTES_ENTRA__PREBOLETAS de CoreAPI (= ENTRA_CLIENT_ID de esta API).",
             codigo="core_configuracion",
         )
 

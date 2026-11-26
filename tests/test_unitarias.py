@@ -181,14 +181,14 @@ def test_sincronizador_core_nunca_hace_fallar_el_login() -> None:
     class CoreCaido:
         llamadas = 0
 
-        def verificar(self, identidad: IdentidadToken) -> int:
+        def verificar(self, identidad: IdentidadToken, token: str) -> int:
             CoreCaido.llamadas += 1
             raise ServicioNoDisponible("CoreAPI no responde.", codigo="core_no_disponible")
 
     sincronizador = SincronizadorCore(CoreCaido(), en_segundo_plano=False)
     identidad = IdentidadToken(OID, "X", "x@sicar.com.mx", ("Admin",))
-    sincronizador.programar(identidad)  # no lanza
-    sincronizador.programar(identidad)  # se puede volver a intentar
+    sincronizador.programar(identidad, "token")  # no lanza
+    sincronizador.programar(identidad, "token")  # se puede volver a intentar
     assert CoreCaido.llamadas == 2
 
 

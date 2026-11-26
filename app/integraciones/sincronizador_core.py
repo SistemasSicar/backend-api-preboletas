@@ -32,21 +32,25 @@ class SincronizadorCore:
         self._en_curso: set[str] = set()
         self._candado = threading.Lock()
 
-    def programar(self, identidad: IdentidadToken) -> None:
-        """Pide la sincronización de la cuenta. Nunca lanza errores ni hace esperar al login."""
+    def programar(self, identidad: IdentidadToken, token: str) -> None:
+        """
+        Pide la sincronización de la cuenta. Nunca lanza errores ni hace esperar al login.
+        `token` es el access token crudo del usuario (ya validado): CoreAPI lo vuelve a validar y toma de él
+        a la persona. Solo vive en la tarea en curso; nunca se guarda ni se escribe en el log.
+        """
         with self._candado:
             # Si la misma cuenta ya se está sincronizando (varias pestañas a la vez), no se repite.
             if identidad.entra_oid in self._en_curso:
                 return
             self._en_curso.add(identidad.entra_oid)
         if self._ejecutor is None:
-            self._sincronizar(identidad)
+            self._sincronizar(identidad, token)
         else:
-            self._ejecutor.submit(self._sincronizar, identidad)
+            self._ejecutor.submit(self._sincronizar, identidad, token)
 
-    def _sincronizar(self, identidad: IdentidadToken) -> None:
+    def _sincronizar(self, identidad: IdentidadToken, token: str) -> None:
         try:
-            self._core.verificar(identidad)
+            self._core.verificar(identidad, token)
         except ErrorApi as exc:
             log.warning(
                 "No se sincronizó la cuenta %s con CoreAPI (%s): %s. Se reintenta en su siguiente login.",

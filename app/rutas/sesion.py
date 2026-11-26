@@ -9,7 +9,7 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 
-from app.dependencias import IdentidadActual, ServiciosDep, UsuarioActual
+from app.dependencias import IdentidadActual, ServiciosDep, TokenUsuario, UsuarioActual
 from app.errores import RESPUESTAS_COMUNES, AccesoDenegado
 from app.esquemas.modelos import TicketWs, Yo
 from app.servicios.colaboradores import cargar_usuario, perfil
@@ -27,12 +27,13 @@ WS_SIN_TICKET = 4401
     summary="Quién soy (al iniciar sesión y al renovar el token)",
     responses=RESPUESTAS_COMUNES,
 )
-def yo(identidad: IdentidadActual, servicios: ServiciosDep) -> Yo:
+def yo(identidad: IdentidadActual, token: TokenUsuario, servicios: ServiciosDep) -> Yo:
     """
     Lo llama el panel (o la app) al iniciar sesión y al renovar el token. Reconoce al colaborador
     LEYENDO la base (por su cuenta de Microsoft o, si aún no se vincula, por su correo) y devuelve su
     perfil, roles, permisos por unidad y canales de aviso. No depende de CoreAPI: la vinculación y la
-    copia de roles se le piden a CoreAPI en segundo plano, sin esperar su respuesta.
+    copia de roles se le piden a CoreAPI en segundo plano, sin esperar su respuesta, reenviándole
+    el mismo token del usuario (CoreAPI toma de él a la persona).
     403 `sin_vinculacion` si la cuenta no está dada de alta como colaborador.
     """
     with servicios.bd.transaccion() as con:
@@ -43,7 +44,7 @@ def yo(identidad: IdentidadActual, servicios: ServiciosDep) -> Yo:
                 codigo="sin_vinculacion",
             )
         respuesta = Yo.model_validate(perfil(con, usuario))
-    servicios.sincronizar_cuenta(identidad)
+    servicios.sincronizar_cuenta(identidad, token)
     return respuesta
 
 

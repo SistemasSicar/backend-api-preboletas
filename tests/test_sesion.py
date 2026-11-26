@@ -184,6 +184,14 @@ def test_yo_con_core_caido_deja_entrar_a_quien_ya_estaba_vinculado(esc: Escenari
     assert len(esc.e.core.llamadas) == 1  # sí se intentó sincronizar, pero el login no esperó
 
 
+def test_yo_sincroniza_con_el_mismo_token_que_llego(esc: Escenario) -> None:
+    """CoreAPI toma a la persona del token (H1): se le reenvía el mismo que llegó en Authorization."""
+    encabezado = esc.comprador["h"]["Authorization"]
+    assert esc.e.cliente.get("/yo", headers=esc.comprador["h"]).status_code == 200
+    assert esc.e.core.tokens == [encabezado.removeprefix("Bearer ")]
+    assert esc.e.core.llamadas[0].entra_oid == esc.comprador["oid"]
+
+
 def test_dado_de_alta_sin_vincular_entra_con_core_caido(esc: Escenario) -> None:
     """Alguien dado de alta que nunca ha entrado se reconoce por su correo, leyendo la base."""
     esc.e.core.caido = True

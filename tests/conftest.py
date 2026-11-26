@@ -126,13 +126,16 @@ class CoreDePrueba:
 
     def __init__(self) -> None:
         self.llamadas: list[IdentidadToken] = []
+        # Token del usuario que se reenvió en cada llamada (CoreAPI toma de él a la persona).
+        self.tokens: list[str] = []
         self.caido = False
         # "Actualizar boleta": folios pedidos y lo que hace CoreAPI con cada uno (por omisión, nada).
         self.boletas_actualizadas: list[str] = []
         self.al_actualizar: Callable[[str], str] = lambda folio: "sin_cambios"
 
-    def verificar(self, identidad: IdentidadToken) -> int:
+    def verificar(self, identidad: IdentidadToken, token: str) -> int:
         self.llamadas.append(identidad)
+        self.tokens.append(token)
         if self.caido:
             raise ServicioNoDisponible("CoreAPI no responde.", codigo="core_no_disponible")
         return 0
