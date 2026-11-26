@@ -117,6 +117,18 @@ tests/               pytest contra PostgreSQL temporal
 
   Después le pide a CoreAPI **en segundo plano** que guarde el vínculo, el nombre y la copia de roles. Si CoreAPI está caída, la gente igual entra. Solo se atrasa la copia de roles, que se usa para los avisos a Admin y basculistas, y se pone al día en el siguiente login. Dar de alta colaboradores sí requiere CoreAPI (panel de SICAR Core).
 
+  - **Se reenvía el token del usuario:** a `POST /internas/acceso/verificar` va la llave (`X-Api-Key: CORE_API_KEY`)
+    **y** el mismo access token que llegó a `/yo` (`Authorization: Bearer`). CoreAPI lo vuelve a validar con
+    audiencia = registro "Preboletas" y toma de él `oid`, correo, nombre y roles, no del cuerpo: así la llave sola
+    no sirve para tocar la identidad de nadie (H1, `CoreAPI/docs/propuesta-verificar-con-token.md`).
+    En CoreAPI, `CLIENTES_ENTRA__PREBOLETAS` debe ser igual al `ENTRA_CLIENT_ID` de esta API.
+  - El token **nunca** se guarda ni se escribe en el log; solo vive en la tarea de sincronización en curso.
+    Trátalo como un secreto: **`CORE_URL` debe ser red interna** (`http://127.0.0.1:7220` en el mismo servidor)
+    **o `https://`**, nunca `http://` a otra máquina.
+  - Si CoreAPI responde `401 token_expirado` (la sincronización se atrasó) o un 5xx, queda un aviso y se
+    reintenta en el siguiente login. `401 llave_invalida`, `token_audiencia`, `token_invalido` y `403` son de
+    configuración: quedan como error en el log (`core_configuracion`).
+
 - **Visibilidad:**
   - Admin ve todo.
   - Comprador ve sus preboletas; las incidencias de cantidad y las conciliaciones, de todas las unidades.
