@@ -234,3 +234,26 @@ def test_documentacion_apagada_en_produccion(ruta: str) -> None:
     assert produccion.get(ruta).status_code == 404
     desarrollo = TestClient(crear_app(base.model_copy(update={"entorno": Entorno.DESARROLLO})))
     assert desarrollo.get(ruta).status_code == 200
+
+
+# ----------------------------------------------------------------------
+# Dataverse: tiempo máximo por intento y pocos reintentos
+# ----------------------------------------------------------------------
+def test_dataverse_con_timeout_y_dos_intentos(monkeypatch: pytest.MonkeyPatch) -> None:
+    import PowerPlatform.Dataverse.client as sdk
+
+    from app.integraciones.dataverse import INTENTOS_DATAVERSE, TIMEOUT_DATAVERSE_SEGUNDOS, ConsultorDataverse
+
+    creados: list[tuple[str, object]] = []
+
+    class ClienteFalso:
+        def __init__(self, url: str, credencial: object, config: object = None) -> None:
+            creados.append((url, config))
+
+    monkeypatch.setattr(sdk, "DataverseClient", ClienteFalso)
+    consultor = ConsultorDataverse(configuracion("postgresql://sin-uso"))
+    consultor._sdk()  # Crea el cliente (sin salir a la red).
+    ((url, ajustes),) = creados
+    assert url == "https://prueba.crm.dynamics.com"
+    assert getattr(ajustes, "http_timeout", None) == TIMEOUT_DATAVERSE_SEGUNDOS == 15.0
+    assert getattr(ajustes, "http_retries", None) == INTENTOS_DATAVERSE == 2

@@ -20,6 +20,12 @@ from app.errores import ErrorServicioExterno, ServicioNoDisponible
 
 log = logging.getLogger(__name__)
 
+# Tiempo máximo por intento y número de intentos ante fallas de red. Sin esto, el SDK espera 10 s por intento
+# y reintenta hasta 5 veces: un Dataverse colgado retenía la petición (y un hilo) cerca de un minuto.
+# Las tablas virtuales de F&O tardan 1-3 s normalmente; con esto el peor caso es ~30 s y luego 503.
+TIMEOUT_DATAVERSE_SEGUNDOS = 15.0
+INTENTOS_DATAVERSE = 2
+
 Fila = dict[str, Any]
 
 
@@ -154,13 +160,15 @@ class ConsultorDataverse:
         if self._cliente is None:
             from azure.identity import ClientSecretCredential
             from PowerPlatform.Dataverse.client import DataverseClient
+            from PowerPlatform.Dataverse.core.config import DataverseConfig
 
             credencial = ClientSecretCredential(
                 tenant_id=self._cfg.entra_tenant_id,
                 client_id=self._cfg.dataverse_client_id,
                 client_secret=self._cfg.dataverse_client_secret.get_secret_value(),
             )
-            self._cliente = DataverseClient(self._cfg.dataverse_url, credencial)
+            ajustes = DataverseConfig(http_timeout=TIMEOUT_DATAVERSE_SEGUNDOS, http_retries=INTENTOS_DATAVERSE)
+            self._cliente = DataverseClient(self._cfg.dataverse_url, credencial, ajustes)
         return self._cliente
 
     def _consultar(self, defi: DefinicionCatalogo, filtro: str, limite: int, ordenar: bool) -> list[Fila]:
