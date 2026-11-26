@@ -6,3 +6,13 @@ __pycache__/
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
+
+# Secretos y credenciales (el .gitignore de 02_Preboletas NO aplica a este repo: se publica aparte)
+.env.*.local
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+.claude/settings.local.json
