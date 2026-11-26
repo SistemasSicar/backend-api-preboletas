@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
 
 from tests.conftest import LIMON, YUC, BaseDePrueba, Entorno, Escenario
 
@@ -11,6 +15,26 @@ def test_salud(entorno: Entorno) -> None:
     r = entorno.cliente.get("/salud")
     assert r.status_code == 200
     assert r.json()["base_datos"] is True
+
+
+def test_x_request_id_se_respeta_solo_si_es_valido(entorno: Entorno) -> None:
+    valido = "abc-123_XYZ.789"
+    assert entorno.cliente.get("/salud", headers={"X-Request-ID": valido}).headers["X-Request-ID"] == valido
+    for malo in ("x" * 65, "id con espacios", "<script>alert(1)</script>", "a;b"):
+        r = entorno.cliente.get("/salud", headers={"X-Request-ID": malo})
+        assert re.fullmatch(r"[0-9a-f]{32}", r.headers["X-Request-ID"]), malo
+
+
+def test_x_request_id_en_error_500(esc: Escenario, monkeypatch: pytest.MonkeyPatch) -> None:
+    def falla(texto: str, limite: int) -> None:
+        raise RuntimeError("falla inesperada de prueba")
+
+    monkeypatch.setattr(esc.e.dataverse, "buscar_proveedores", falla)
+    sin_relanzar = TestClient(esc.e.cliente.app, raise_server_exceptions=False)  # la app ya arrancó
+    r = sin_relanzar.get("/proveedores?buscar=x", headers={**esc.comprador["h"], "X-Request-ID": "soporte-500"})
+    assert (r.status_code, r.json()["codigo"]) == (500, "error_interno")
+    assert r.json()["id_solicitud"] == "soporte-500"
+    assert r.headers.get("X-Request-ID") == "soporte-500"
 
 
 def test_yo_vincula_y_devuelve_perfil(esc: Escenario) -> None:

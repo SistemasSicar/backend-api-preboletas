@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -95,6 +96,10 @@ def revisar_catalogo(bd: BaseDatos) -> None:
         log.error("Faltan tipos de movimiento en preboletas.tipos_movimiento: %s", ", ".join(faltan))
 
 
+# X-Request-ID aceptado del cliente: hasta 64 caracteres, letras, números, punto, guion y guion bajo.
+_ID_SOLICITUD_VALIDO = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
 def crear_app(
     cfg: Configuracion | None = None, servicios: Servicios | None = None, *, trabajos_de_fondo: bool = True
 ) -> FastAPI:
@@ -147,8 +152,10 @@ def crear_app(
 
     @app.middleware("http")
     async def id_solicitud(request: Request, siguiente: Callable[[Request], Awaitable[Response]]) -> Response:
-        """Asigna un ID a cada petición (o respeta el que venga) para rastrearla en los logs."""
-        rid = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+        """Asigna un ID a cada petición (o respeta el que venga, si es válido) para rastrearla en los logs."""
+        recibido = request.headers.get("X-Request-ID") or ""
+        # Se devuelve en cada respuesta y en los logs: solo se acepta uno corto y con caracteres seguros.
+        rid = recibido if _ID_SOLICITUD_VALIDO.fullmatch(recibido) else uuid.uuid4().hex
         request.state.id_solicitud = rid
         respuesta = await siguiente(request)
         respuesta.headers["X-Request-ID"] = rid

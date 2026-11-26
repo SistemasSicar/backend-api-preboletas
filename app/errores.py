@@ -141,7 +141,8 @@ def registrar_manejadores(app: FastAPI) -> None:
     async def _inesperado(request: Request, exc: Exception) -> JSONResponse:
         # Nunca se expone el detalle interno al cliente; solo queda en el log.
         log.exception("Error no controlado")
-        cuerpo = RespuestaError(
-            codigo="error_interno", mensaje="Ocurrió un error inesperado.", id_solicitud=_id_solicitud(request)
-        )
-        return JSONResponse(status_code=500, content=cuerpo.model_dump())
+        rid = _id_solicitud(request)
+        cuerpo = RespuestaError(codigo="error_interno", mensaje="Ocurrió un error inesperado.", id_solicitud=rid)
+        # Este manejador corre fuera del middleware que pone X-Request-ID: se agrega aquí.
+        encabezados = {"X-Request-ID": rid} if rid else None
+        return JSONResponse(status_code=500, content=cuerpo.model_dump(), headers=encabezados)
