@@ -52,7 +52,7 @@ El script revisa:
 
 ### Producción
 
-Detrás de Apache con HTTPS (`https://189.254.214.110:7202` → `127.0.0.1:7230`, incluido el WebSocket `/ws`).
+Detrás de Apache con HTTPS (`https://<ip-publica>:<puerto-api>` → `127.0.0.1:7230`, incluido el WebSocket `/ws`; la dirección real está en la documentación de despliegue).
 Desde `backend-api-preboletas\` (la API lee `.env` y `.env.local` **de la carpeta actual**: si corre como
 servicio de Windows, su carpeta de trabajo debe ser esta):
 
