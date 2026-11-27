@@ -103,6 +103,56 @@ def test_conciliar_con_carga_nueva_y_cerrar(esc: Escenario) -> None:
     assert r.status_code == 409
 
 
+def test_detalle_sin_candidatos_si_no_se_puede_resolver(esc: Escenario) -> None:
+    """S2: preboletas y cargas candidatas solo para quien puede ligar la boleta ahora."""
+    pb = esc.crear_preboleta()
+    esc.entrada(pb["id"], 100)  # carga sin boleta en YUC
+    b = esc.e.boleta(YUC, "MP3000")
+    esc.e.procesar(b)  # proveedor distinto
+    [inc] = _incidencias(esc, "proveedor_distinto")
+    ruta = f"/conciliaciones/{inc['id']}"
+    pendiente = esc.e.cliente.get(ruta, headers=esc.comprador["h"]).json()
+    assert pendiente["puede_resolver"] and pendiente["preboletas"]  # pendiente y con permiso: sí
+    r = esc.e.cliente.post(f"{ruta}/descartar", json={"comentario": "Compra directa"}, headers=esc.admin["h"])
+    assert r.status_code == 200
+    for quien in (esc.comprador, esc.basculista, esc.admin):
+        resuelta = esc.e.cliente.get(ruta, headers=quien["h"]).json()
+        assert resuelta["puede_resolver"] is False
+        assert (resuelta["preboletas"], resuelta["cargas_sin_boleta"]) == ([], [])
+        assert resuelta["boleta"]["id"] == b  # la incidencia y su boleta se siguen viendo
+
+    # Conciliada (ligada a una preboleta): tampoco.
+    b2 = esc.e.boleta(YUC, "MP2520", bruto="9400", tara="7600")
+    esc.e.procesar(b2)
+    [inc2] = _incidencias(esc, "sin_preboleta")
+    r = esc.e.cliente.post(
+        f"/conciliaciones/{inc2['id']}/vincular",
+        json={"preboleta_id": pb["id"], "cajas_nueva_carga": 10, "comentario": "Entró sin registro"},
+        headers=esc.comprador["h"],
+    )
+    assert r.status_code == 200, r.text
+    conciliada = esc.e.cliente.get(f"/conciliaciones/{inc2['id']}", headers=esc.comprador["h"]).json()
+    assert conciliada["incidencia"]["estado"] == "conciliada"
+    assert (conciliada["preboletas"], conciliada["cargas_sin_boleta"]) == ([], [])
+
+
+def test_cambio_de_proveedor_sin_candidatos_para_el_comprador(esc: Escenario) -> None:
+    """S2: un cambio de proveedor pendiente lo concilia el basculista de la unidad, no un comprador."""
+    pb = esc.crear_preboleta()
+    esc.entrada(pb["id"], 100)
+    b = esc.e.boleta(YUC, "MP2520")
+    esc.e.procesar(b)
+    esc.e.actualizar_boleta(b, proveedor_cuenta="MP3000")
+    esc.e.procesar(b)
+    [inc] = _incidencias(esc, "cambio_proveedor")
+    ruta = f"/conciliaciones/{inc['id']}"
+    comprador = esc.e.cliente.get(ruta, headers=esc.comprador["h"]).json()
+    assert comprador["puede_resolver"] is False
+    assert (comprador["preboletas"], comprador["cargas_sin_boleta"]) == ([], [])
+    basculista = esc.e.cliente.get(ruta, headers=esc.basculista["h"]).json()
+    assert basculista["puede_resolver"] and basculista["preboletas"] and basculista["cargas_sin_boleta"]
+
+
 def test_cambio_de_proveedor_desliga_y_regresa(esc: Escenario) -> None:
     pb = esc.crear_preboleta()
     rec = esc.entrada(pb["id"], 100)

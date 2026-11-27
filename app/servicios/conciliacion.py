@@ -99,29 +99,35 @@ def detalle(con: Conexion, usuario: Usuario, incidencia_id: int) -> dict[str, An
             "segunda_pesada_at",
         )
     }  # fmt: skip
-    # Mismo proveedor primero, abiertas antes que cerradas, más recientes primero.
-    preboletas = con.execute(
-        """
-        SELECT id, proveedor_cuenta, proveedor_nombre, producto_nombre, fecha_llegada, estado,
-               cajas_acumuladas, cajas_negociadas, cajas_minimas, cajas_maximas, cerrada_at IS NOT NULL AS cerrada,
-               proveedor_cuenta IS NOT DISTINCT FROM %s AS mismo_proveedor
-          FROM preboletas.v_preboletas
-         WHERE unidad_negocio_id = %s
-         ORDER BY mismo_proveedor DESC, (cerrada_at IS NULL) DESC, fecha_llegada DESC, id DESC
-         LIMIT 50
-        """,
-        (b["proveedor_cuenta"], b["unidad_negocio_id"]),
-    ).fetchall()
-    cargas = con.execute(
-        """
-        SELECT r.id, r.preboleta_id, r.cajas_declaradas, r.ingreso_at, r.via,
-               EXISTS (SELECT 1 FROM preboletas.slots_bascula s WHERE s.recepcion_id = r.id) AS en_bascula
-          FROM preboletas.recepciones r
-         WHERE r.unidad_negocio_id = %s AND r.boleta_id IS NULL AND r.cancelada_at IS NULL
-         ORDER BY r.ingreso_at DESC
-        """,
-        (b["unidad_negocio_id"],),
-    ).fetchall()
+    puede_resolver = inc["estado"] == "pendiente" and usuario.puede_conciliar(inc["tipo"], inc["unidad_negocio_id"])
+    preboletas: list[Any] = []
+    cargas: list[Any] = []
+    # Candidatos solo para quien puede ligar la boleta ahora (S2): resuelta o sin permiso no hacen falta, y
+    # listarían preboletas y cargas de otros compradores.
+    if puede_resolver:
+        # Mismo proveedor primero, abiertas antes que cerradas, más recientes primero.
+        preboletas = con.execute(
+            """
+            SELECT id, proveedor_cuenta, proveedor_nombre, producto_nombre, fecha_llegada, estado,
+                   cajas_acumuladas, cajas_negociadas, cajas_minimas, cajas_maximas, cerrada_at IS NOT NULL AS cerrada,
+                   proveedor_cuenta IS NOT DISTINCT FROM %s AS mismo_proveedor
+              FROM preboletas.v_preboletas
+             WHERE unidad_negocio_id = %s
+             ORDER BY mismo_proveedor DESC, (cerrada_at IS NULL) DESC, fecha_llegada DESC, id DESC
+             LIMIT 50
+            """,
+            (b["proveedor_cuenta"], b["unidad_negocio_id"]),
+        ).fetchall()
+        cargas = con.execute(
+            """
+            SELECT r.id, r.preboleta_id, r.cajas_declaradas, r.ingreso_at, r.via,
+                   EXISTS (SELECT 1 FROM preboletas.slots_bascula s WHERE s.recepcion_id = r.id) AS en_bascula
+              FROM preboletas.recepciones r
+             WHERE r.unidad_negocio_id = %s AND r.boleta_id IS NULL AND r.cancelada_at IS NULL
+             ORDER BY r.ingreso_at DESC
+            """,
+            (b["unidad_negocio_id"],),
+        ).fetchall()
     sugerida = inc["preboleta_id"]
     return {
         "incidencia": {
@@ -136,8 +142,7 @@ def detalle(con: Conexion, usuario: Usuario, incidencia_id: int) -> dict[str, An
             "recepcion_sugerida_id": inc["recepcion_id"],
         },
         "boleta": boleta,
-        "puede_resolver": inc["estado"] == "pendiente"
-        and usuario.puede_conciliar(inc["tipo"], inc["unidad_negocio_id"]),
+        "puede_resolver": puede_resolver,
         "preboletas": [{**dict(p), "folio": folio(p["id"])} for p in preboletas],
         "cargas_sin_boleta": [dict(c) for c in cargas],
     }
