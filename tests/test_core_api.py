@@ -107,9 +107,17 @@ def test_el_token_nunca_aparece_en_el_log(
     assert TOKEN not in caplog.text
 
 
-def test_un_error_de_core_no_lanza_desde_el_sincronizador(core: CoreFalso) -> None:
+def test_un_error_de_core_no_lanza_desde_el_sincronizador(core: CoreFalso, caplog: pytest.LogCaptureFixture) -> None:
     core.error = httpx.ConnectError("caído")
     sincronizador = SincronizadorCore(_cliente(), en_segundo_plano=False)
-    sincronizador.programar(IDENTIDAD, TOKEN)
+    with caplog.at_level(logging.WARNING, logger="app.integraciones.sincronizador_core"):
+        sincronizador.programar(IDENTIDAD, TOKEN)  # no lanza
+    # B5: el sincronizador SÍ llamó a CoreAPI y dejó el aviso de que se reintenta en el siguiente login.
+    (peticion,) = core.peticiones
+    assert peticion["url"].endswith("/internas/acceso/verificar")
+    (aviso,) = [r for r in caplog.records if r.name == "app.integraciones.sincronizador_core"]
+    assert aviso.levelno == logging.WARNING
+    assert OID in aviso.getMessage() and "core_no_disponible" in aviso.getMessage()
+    # La misma falla, llamada directo, sí lanza: lo que la absorbe es el sincronizador.
     with pytest.raises(ErrorApi):
         _cliente().verificar(IDENTIDAD, TOKEN)
