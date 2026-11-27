@@ -193,6 +193,7 @@ def proponer(
         preboleta_id=pb["id"],
         unidad_negocio_id=pb["unidad_negocio_id"],
         comprador_id=pb["comprador_id"],
+        propuesto_por_id=usuario.colaborador_id,  # El hub decide con él quién ve la propuesta (D2).
     )
     aviso_precio = f"{dinero(precio)}/kg" if distinto_precio else ""
     aviso_tipo = f" {nombre_tipo_pago(op.con, tipo)}" if distinto_tipo else ""
@@ -210,9 +211,14 @@ def proponer(
 
 def resolver(op: Operacion, usuario: Usuario, propuesta_id: int, decision: str, comentario: str | None) -> None:
     pr = op.con.execute(
-        "SELECT * FROM preboletas.propuestas_precio WHERE id = %s FOR UPDATE", (propuesta_id,)
+        "SELECT pp.*, p.comprador_id FROM preboletas.propuestas_precio pp "
+        "JOIN preboletas.preboletas p ON p.id = pp.preboleta_id WHERE pp.id = %s FOR UPDATE OF pp",
+        (propuesta_id,),
     ).fetchone()
-    if pr is None:
+    # Quien no puede ver la propuesta (D2) no sabe que existe: 404, igual que el resto de la API.
+    if pr is None or not usuario.puede_ver_propuesta(
+        pr["unidad_negocio_id"], pr["propuesto_por_id"], pr["comprador_id"]
+    ):
         raise NoEncontrado("La propuesta no existe.")
     if not usuario.tiene_permiso(PERMISO_AUTORIZAR, pr["unidad_negocio_id"]):
         raise AccesoDenegado("No tienes el permiso autorizar_precios en esta unidad.", codigo="sin_permiso")
@@ -268,6 +274,7 @@ def resolver(op: Operacion, usuario: Usuario, propuesta_id: int, decision: str, 
         preboleta_id=pb["id"],
         unidad_negocio_id=pb["unidad_negocio_id"],
         comprador_id=pb["comprador_id"],
+        propuesto_por_id=pr["propuesto_por_id"],
     )
     op.notificar(
         [pr["propuesto_por_id"]],

@@ -160,6 +160,11 @@ tests/               pytest contra PostgreSQL temporal
   - Admin ve todo.
   - Comprador ve sus preboletas; las incidencias de cantidad y las conciliaciones, de todas las unidades.
   - Basculista ve su unidad.
+  - **Propuestas de precio:** solo las ven el Admin, quien tiene `autorizar_precios` en la unidad de la propuesta,
+    quien la propuso y el comprador dueño de la preboleta. Nadie más: ni el basculista ni otro comprador, aunque vean
+    la preboleta. Aplica en `GET /propuestas`, en el detalle de la preboleta (`propuestas`, `propuesta_pendiente` y
+    `propuestas_pendientes`, también en la lista), en la bitácora (movimientos `propuesta_*`) y en los eventos
+    `propuesta.*` del WebSocket. Autorizar o rechazar una que no ves responde 404; una que ves sin el permiso, 403.
   - Lo demás responde **404**.
 - **Bitácora:** cada acción deja un `movimiento`, con quién la hizo o "Sistema". Los avisos de tiempo real salen con `pg_notify` en la misma transacción, así nunca se avisa algo que se revirtió.
 - **Orden de candados:** siempre báscula → carga → preboleta. Así ni el motor ni las peticiones se bloquean entre sí.

@@ -3201,7 +3201,7 @@
           "Propuestas"
         ],
         "summary": "Propuestas de precio",
-        "description": "Cada fila indica si tú puedes autorizarla (`puede_resolver`).",
+        "description": "Solo las que puedes ver: Admin, `autorizar_precios` en la unidad de la propuesta, quien la propuso y el\ncomprador dueño de la preboleta. Cada fila indica si tú puedes autorizarla (`puede_resolver`).",
         "operationId": "lista_propuestas_propuestas_get",
         "security": [
           {

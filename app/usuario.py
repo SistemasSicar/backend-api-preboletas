@@ -67,6 +67,17 @@ class Usuario:
             or (self.es_basculista and unidad_negocio_id == self.unidad_negocio_id)
         )
 
+    def puede_ver_propuesta(self, unidad_negocio_id: int, propuesto_por_id: int, comprador_id: int) -> bool:
+        """
+        Propuestas de precio (D2): Admin, quien tiene autorizar_precios en la unidad de la propuesta, quien
+        la propuso y el comprador dueño de la preboleta. Nadie más (ni el basculista ni otros compradores).
+        """
+        return (
+            self.tiene_permiso(PERMISO_AUTORIZAR, unidad_negocio_id)
+            or propuesto_por_id == self.colaborador_id
+            or comprador_id == self.colaborador_id
+        )
+
     def puede_conciliar(self, tipo: str, unidad_negocio_id: int) -> bool:
         """
         Conciliación de boletas: el cambio de proveedor solo lo resuelve el basculista de la

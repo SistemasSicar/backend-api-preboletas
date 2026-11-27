@@ -144,7 +144,10 @@ def lista_propuestas(
     servicios: ServiciosDep,
     estado: str | None = Query(default=None, description="pendiente, autorizada, rechazada, cancelada, resuelta_sola"),
 ) -> list[PropuestaLista]:
-    """Cada fila indica si tú puedes autorizarla (`puede_resolver`)."""
+    """
+    Solo las que puedes ver: Admin, `autorizar_precios` en la unidad de la propuesta, quien la propuso y el
+    comprador dueño de la preboleta. Cada fila indica si tú puedes autorizarla (`puede_resolver`).
+    """
     with servicios.bd.transaccion() as con:
         return [PropuestaLista.model_validate(p) for p in consultas.propuestas(con, usuario, estado)]
 

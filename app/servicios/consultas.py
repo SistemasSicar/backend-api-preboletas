@@ -11,7 +11,13 @@ from typing import Any
 from app.bd import Conexion
 from app.errores import AccesoDenegado, SolicitudInvalida
 from app.servicios.comun import folio
-from app.servicios.preboletas import SELECT_PROPUESTAS, filtro_visibilidad, propuesta_a_dict
+from app.servicios.preboletas import (
+    SELECT_PROPUESTAS,
+    filtro_movimientos_de_propuestas,
+    filtro_propuestas,
+    filtro_visibilidad,
+    propuesta_a_dict,
+)
 from app.usuario import PERMISO_AUTORIZAR, Usuario
 
 
@@ -49,6 +55,10 @@ def movimientos(
             partes.append("p.comprador_id = %s OR m.colaborador_id = %s")
             params += [usuario.colaborador_id, usuario.colaborador_id]
         condiciones.append("(" + " OR ".join(partes) + ")" if partes else "false")
+        # Movimientos de propuestas de precio: solo quien puede ver la propuesta (D2).
+        de_propuestas, params_propuestas = filtro_movimientos_de_propuestas(usuario)
+        condiciones.append(de_propuestas)
+        params += params_propuestas
     if preboleta_id is not None:
         condiciones.append("m.preboleta_id = %s")
         params.append(preboleta_id)
@@ -149,11 +159,13 @@ def incidencias_cantidad(con: Conexion, usuario: Usuario, estado: str | None) ->
 # Propuestas de precio
 # ----------------------------------------------------------------------
 def propuestas(con: Conexion, usuario: Usuario, estado: str | None) -> list[dict[str, Any]]:
-    """Todas las unidades. Cada fila dice si quien consulta puede autorizarla."""
-    params: list[Any] = []
-    filtro = "true"
+    """
+    Solo las que el usuario puede ver (D2): Admin, autorizar_precios en la unidad de la propuesta, quien la
+    propuso y el comprador dueño de la preboleta. Cada fila dice si quien consulta puede autorizarla.
+    """
+    filtro, params = filtro_propuestas(usuario)
     if estado:
-        filtro = "pp.estado = %s"
+        filtro += " AND pp.estado = %s"
         params.append(estado)
     filas = con.execute(
         f"""

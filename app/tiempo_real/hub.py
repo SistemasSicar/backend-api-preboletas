@@ -33,6 +33,12 @@ def puede_recibir(usuario: Usuario, evento: dict[str, Any]) -> bool:
     if usuario.es_admin:
         return True
     nombre = str(evento.get("evento", ""))
+    if nombre.startswith("propuesta."):
+        # Propuestas de precio (D2): misma regla que GET /propuestas; ni el basculista ni otros compradores.
+        unidad = evento.get("unidad_negocio_id")
+        return isinstance(unidad, int) and usuario.puede_ver_propuesta(
+            unidad, _entero(evento.get("propuesto_por_id")), _entero(evento.get("comprador_id"))
+        )
     if nombre in EVENTOS_GENERALES:
         return True
     if usuario.es_basculista and evento.get("unidad_negocio_id") == usuario.unidad_negocio_id:
@@ -40,10 +46,15 @@ def puede_recibir(usuario: Usuario, evento: dict[str, Any]) -> bool:
     if usuario.es_comprador:
         if evento.get("comprador_id") == usuario.colaborador_id:
             return True
-        # Incidencias, conciliaciones y propuestas se ven (y resuelven) entre compradores de todas las unidades.
-        if nombre.startswith(("incidencia.", "propuesta.")):
+        # Incidencias y conciliaciones se ven (y resuelven) entre compradores de todas las unidades.
+        if nombre.startswith("incidencia."):
             return True
     return False
+
+
+def _entero(valor: object) -> int:
+    """Id de un evento; 0 (nadie) si falta o no es entero."""
+    return valor if isinstance(valor, int) else 0
 
 
 class HubTiempoReal:

@@ -19,7 +19,7 @@ from app.errores import AccesoDenegado, Conflicto, NoEncontrado, SolicitudInvali
 from app.integraciones.dataverse import Fruta, Proveedor
 from app.servicios import cantidad, propuestas
 from app.servicios.comun import Operacion, cargar_preboleta, folio, nombre_colaborador, nombre_unidad
-from app.usuario import ROL_ADMIN, ROL_COMPRADOR, Usuario
+from app.usuario import PERMISO_AUTORIZAR, ROL_ADMIN, ROL_COMPRADOR, Usuario
 
 
 # ----------------------------------------------------------------------
@@ -38,6 +38,32 @@ def filtro_visibilidad(usuario: Usuario, alias: str = "v") -> tuple[str, list[An
         partes.append(f"{alias}.unidad_negocio_id = %s")
         params.append(usuario.unidad_negocio_id)
     return ("(" + " OR ".join(partes) + ")") if partes else "false", params
+
+
+def filtro_propuestas(usuario: Usuario, pp: str = "pp", p: str = "p") -> tuple[str, list[Any]]:
+    """
+    Propuestas de precio que puede ver el usuario (D2), en SQL: la misma regla que Usuario.puede_ver_propuesta.
+    `pp` es el alias de propuestas_precio y `p` el de la preboleta (comprador dueño).
+    """
+    if usuario.es_admin:
+        return "true", []
+    unidades = sorted(u for permiso, u in usuario.permisos if permiso == PERMISO_AUTORIZAR)
+    return (
+        f"({pp}.unidad_negocio_id = ANY(%s) OR {pp}.propuesto_por_id = %s OR {p}.comprador_id = %s)",
+        [unidades, usuario.colaborador_id, usuario.colaborador_id],
+    )
+
+
+def filtro_movimientos_de_propuestas(usuario: Usuario, m: str = "m") -> tuple[str, list[Any]]:
+    """Movimientos de una propuesta (propuesta_precio, _autorizada, _rechazada, _cancelada): los mismos que la ven."""
+    if usuario.es_admin:
+        return "true", []
+    visible, params = filtro_propuestas(usuario, "ppm", "pbm")
+    return (
+        f"({m}.propuesta_id IS NULL OR EXISTS (SELECT 1 FROM preboletas.propuestas_precio ppm "
+        f"JOIN preboletas.preboletas pbm ON pbm.id = ppm.preboleta_id WHERE ppm.id = {m}.propuesta_id AND {visible}))",
+        params,
+    )
 
 
 def cargar_visible(con: Conexion, usuario: Usuario, preboleta_id: int, *, bloquear: bool = False) -> dict[str, Any]:
@@ -111,6 +137,7 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
     total = con.execute(f"SELECT count(*) AS n FROM preboletas.v_preboletas v WHERE {where}", params).fetchone()
     filas = con.execute(f"{_SELECT_LISTA} WHERE {where} ORDER BY {orden} LIMIT %s", [*params, f.limite]).fetchall()
     elementos = [{**dict(r), "folio": folio(r["id"])} for r in filas]
+    _contar_propuestas_visibles(con, usuario, elementos)
     return {
         "elementos": elementos,
         "total": int(total["n"]) if total else 0,
@@ -118,6 +145,26 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
         "sin_filtros": f.sin_filtros,
         "atrasadas": sum(1 for e in elementos if e["atrasada"]),
     }
+
+
+def _contar_propuestas_visibles(con: Conexion, usuario: Usuario, elementos: list[dict[str, Any]]) -> None:
+    """`propuestas_pendientes` de v_preboletas cuenta todas; aquí solo las que el usuario puede ver (D2)."""
+    if usuario.es_admin or not elementos:
+        return
+    visible, params = filtro_propuestas(usuario)
+    filas = con.execute(
+        f"""
+        SELECT pp.preboleta_id, count(*) AS n
+          FROM preboletas.propuestas_precio pp
+          JOIN preboletas.preboletas p ON p.id = pp.preboleta_id
+         WHERE pp.preboleta_id = ANY(%s) AND pp.estado = 'pendiente' AND {visible}
+         GROUP BY 1
+        """,
+        [[e["id"] for e in elementos], *params],
+    ).fetchall()
+    cuenta = {int(f["preboleta_id"]): int(f["n"]) for f in filas}
+    for e in elementos:
+        e["propuestas_pendientes"] = cuenta.get(int(e["id"]), 0)
 
 
 # ----------------------------------------------------------------------
@@ -149,13 +196,18 @@ def detalle(con: Conexion, cfg: Configuracion, usuario: Usuario, preboleta_id: i
     ).fetchone()
     assert pb is not None
     datos = {**dict(pb), "folio": folio(preboleta_id), "qr_url": cfg.url_qr(str(pb["qr_token"]))}
+    # Propuestas de precio y sus movimientos: solo para quien puede verlas (D2).
+    prop_visible, prop_params = filtro_propuestas(usuario)
+    mov_visible, mov_params = filtro_movimientos_de_propuestas(usuario)
 
     recepciones = con.execute(
-        """
+        f"""
         SELECT vr.*, COALESCE(c.nombre, c.correo) AS basculista,
                EXISTS (SELECT 1 FROM preboletas.slots_bascula s WHERE s.recepcion_id = vr.recepcion_id) AS en_bascula,
                EXISTS (SELECT 1 FROM preboletas.propuestas_precio pp
-                        WHERE pp.recepcion_id = vr.recepcion_id AND pp.estado = 'pendiente') AS propuesta_pendiente,
+                         JOIN preboletas.preboletas p ON p.id = pp.preboleta_id
+                        WHERE pp.recepcion_id = vr.recepcion_id AND pp.estado = 'pendiente'
+                          AND {prop_visible}) AS propuesta_pendiente,
                EXISTS (SELECT 1 FROM preboletas.incidencias i
                         WHERE i.recepcion_id = vr.recepcion_id AND i.estado = 'pendiente'
                           AND i.tipo IN ('proveedor_distinto', 'cambio_proveedor')) AS por_conciliar
@@ -164,7 +216,7 @@ def detalle(con: Conexion, cfg: Configuracion, usuario: Usuario, preboleta_id: i
          WHERE vr.preboleta_id = %s
          ORDER BY vr.ingreso_at, vr.recepcion_id
         """,
-        (preboleta_id,),
+        [*prop_params, preboleta_id],
     ).fetchall()
     incidencias = con.execute(
         """
@@ -180,21 +232,24 @@ def detalle(con: Conexion, cfg: Configuracion, usuario: Usuario, preboleta_id: i
         (preboleta_id,),
     ).fetchall()
     props = con.execute(
-        _SELECT_PROPUESTAS + " WHERE pp.preboleta_id = %s ORDER BY pp.propuesto_at DESC, pp.id DESC", (preboleta_id,)
+        _SELECT_PROPUESTAS
+        + f" WHERE pp.preboleta_id = %s AND {prop_visible} ORDER BY pp.propuesto_at DESC, pp.id DESC",
+        [preboleta_id, *prop_params],
     ).fetchall()
+    datos["propuestas_pendientes"] = sum(1 for p in props if p["estado"] == "pendiente")
     movs = con.execute(
-        """
+        f"""
         SELECT m.id, m.ocurrido_at, m.tipo, tm.nombre AS tipo_nombre, tm.badge, tm.color, m.descripcion,
                m.colaborador_id, COALESCE(c.nombre, c.correo, 'Sistema') AS quien, b.folio AS boleta_folio
           FROM preboletas.movimientos m
           JOIN preboletas.tipos_movimiento tm ON tm.clave = m.tipo
           LEFT JOIN core.colaboradores c ON c.id = m.colaborador_id
           LEFT JOIN core.boletas b ON b.id = m.boleta_id
-         WHERE m.preboleta_id = %s
+         WHERE m.preboleta_id = %s AND {mov_visible}
          ORDER BY m.ocurrido_at DESC, m.id DESC
          LIMIT 30
         """,
-        (preboleta_id,),
+        [preboleta_id, *mov_params],
     ).fetchall()
     slot = con.execute(
         """

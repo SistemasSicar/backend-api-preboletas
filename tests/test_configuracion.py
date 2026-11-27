@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from typing import Any
 
 from app.trabajos.envio_notificaciones import enviar_pendientes
-from tests.conftest import LIMON, PERSA, TEC, YUC, Escenario
+from tests.conftest import LIMON, PERSA, TEC, YUC, BaseDePrueba, Escenario
 
 
 # ----------------------------------------------------------------------
@@ -21,9 +22,9 @@ def test_autorizar_propuesta_y_autoautorizacion(esc: Escenario) -> None:
     # Nadie autoriza la suya (salvo un Admin).
     r = esc.e.cliente.post(f"/propuestas/{prop}/autorizar", json={}, headers=esc.comprador["h"])
     assert r.status_code == 403 and r.json()["codigo"] == "autoautorizacion"
-    # Sin permiso en la unidad.
+    # Sin permiso en la unidad: ni siquiera la ve (D2), así que no existe para él.
     r = esc.e.cliente.post(f"/propuestas/{prop}/autorizar", json={}, headers=esc.comprador2["h"])
-    assert r.status_code == 403 and r.json()["codigo"] == "sin_permiso"
+    assert r.status_code == 404
     lista = esc.e.cliente.get("/propuestas", params={"estado": "pendiente"}, headers=autorizador["h"]).json()
     assert lista[0]["puede_resolver"] and lista[0]["precio_vigente"] == 15
     r = esc.e.cliente.post(f"/propuestas/{prop}/autorizar", json={"comentario": "Ok"}, headers=autorizador["h"])
@@ -33,6 +34,115 @@ def test_autorizar_propuesta_y_autoautorizacion(esc: Escenario) -> None:
     # El comprador recibió el aviso de que se autorizó.
     avisos = esc.e.cliente.get("/notificaciones", headers=esc.comprador["h"]).json()
     assert any("autorizada" in a["mensaje"] for a in avisos)
+
+
+TIPOS_DE_PROPUESTA = {"propuesta_precio", "propuesta_autorizada", "propuesta_rechazada", "propuesta_cancelada"}
+
+
+def test_propuestas_solo_las_ve_quien_debe(esc: Escenario) -> None:
+    """
+    D2: una propuesta la ven Admin, quien tiene autorizar_precios en su unidad, quien la propuso y el comprador
+    dueño de la preboleta. Ni el basculista ni otro comprador: ni en la lista, ni en el detalle, ni en la bitácora.
+    """
+    esc.e.precio_dia(YUC, LIMON, "15", "rendimiento", esc.admin["id"])
+    autorizador = esc.e.colaborador("Daniel Autoriza", ["Comprador"], unidad=TEC)
+    esc.e.permiso(autorizador["id"], "autorizar_precios", YUC, esc.admin["id"])
+    sin_permiso_aqui = esc.e.colaborador("Paula Autoriza Tecoman", ["Comprador"])
+    esc.e.permiso(sin_permiso_aqui["id"], "autorizar_precios", TEC, esc.admin["id"])
+    pb = esc.crear_preboleta(precio_kg="16")
+    prop = pb["propuesta_id"]
+    rec = esc.entrada(pb["id"], 100)
+    r = esc.e.cliente.post(f"/recepciones/{rec}/propuestas", json={"precio_kg": "13"}, headers=esc.comprador["h"])
+    prop_carga = r.json()["propuesta_id"]
+    assert prop and prop_carga
+
+    def ids(quien: dict[str, Any]) -> set[int]:
+        lista = esc.e.cliente.get("/propuestas", headers=quien["h"]).json()
+        return {p["id"] for p in lista}
+
+    assert ids(esc.admin) == ids(autorizador) == ids(esc.comprador) == {prop, prop_carga}
+    for nadie in (esc.basculista, esc.comprador2, sin_permiso_aqui):
+        assert ids(nadie) == set(), nadie["nombre"]
+
+    # Detalle de la preboleta: el basculista la ve (es de su unidad), pero sin propuestas ni su rastro.
+    d = esc.detalle(pb["id"], esc.basculista)
+    assert d["propuestas"] == []
+    assert d["preboleta"]["propuestas_pendientes"] == 0
+    assert d["recepciones"][0]["propuesta_pendiente"] is False
+    assert not TIPOS_DE_PROPUESTA & {m["tipo"] for m in d["movimientos"]}
+    [en_lista] = esc.e.cliente.get("/preboletas", headers=esc.basculista["h"]).json()["elementos"]
+    assert en_lista["propuestas_pendientes"] == 0
+    bitacora = esc.e.cliente.get("/movimientos", params={"limite": 200}, headers=esc.basculista["h"]).json()
+    assert bitacora["elementos"] and not TIPOS_DE_PROPUESTA & {m["tipo"] for m in bitacora["elementos"]}
+    # Quien sí la ve, la ve completa.
+    d = esc.detalle(pb["id"], esc.comprador)
+    assert {p["id"] for p in d["propuestas"]} == {prop, prop_carga}
+    assert d["preboleta"]["propuestas_pendientes"] == 2 and d["recepciones"][0]["propuesta_pendiente"] is True
+    assert "propuesta_precio" in {m["tipo"] for m in d["movimientos"]}
+    assert esc.detalle(pb["id"], esc.admin)["preboleta"]["propuestas_pendientes"] == 2
+
+    # Resolver una propuesta que no ve: 404 (no existe para él), no 403.
+    for nadie in (esc.basculista, esc.comprador2, sin_permiso_aqui):
+        r = esc.e.cliente.post(f"/propuestas/{prop}/rechazar", json={}, headers=nadie["h"])
+        assert r.status_code == 404, nadie["nombre"]
+    r = esc.e.cliente.post(f"/propuestas/{prop}/autorizar", json={}, headers=autorizador["h"])
+    assert r.status_code == 200, r.text
+    bitacora = esc.e.cliente.get("/movimientos", params={"limite": 200}, headers=esc.basculista["h"]).json()
+    assert not TIPOS_DE_PROPUESTA & {m["tipo"] for m in bitacora["elementos"]}
+
+
+def test_el_dueno_ve_la_propuesta_que_hizo_un_admin(esc: Escenario) -> None:
+    """D2: el comprador dueño de la preboleta ve las propuestas sobre ella aunque las haya hecho un Admin."""
+    esc.e.precio_dia(YUC, LIMON, "15", "rendimiento", esc.admin["id"])
+    pb = esc.crear_preboleta()
+    r = esc.e.cliente.post(f"/preboletas/{pb['id']}/propuestas", json={"precio_kg": "17"}, headers=esc.admin["h"])
+    prop = r.json()["propuesta_id"]
+    [vista] = esc.e.cliente.get("/propuestas", headers=esc.comprador["h"]).json()
+    assert vista["id"] == prop and not vista["es_propia"] and not vista["puede_resolver"]
+    # La ve, pero no la puede autorizar: 403 (sí existe para él), no 404.
+    r = esc.e.cliente.post(f"/propuestas/{prop}/autorizar", json={}, headers=esc.comprador["h"])
+    assert r.status_code == 403 and r.json()["codigo"] == "sin_permiso"
+
+
+def test_eventos_de_propuesta_solo_a_quien_la_ve(esc: Escenario, bd_prueba: BaseDePrueba) -> None:
+    """D2: los eventos propuesta.* reales (NOTIFY preboletas_eventos) no llegan al basculista ni a otro comprador."""
+    import json
+
+    import psycopg
+
+    from app.tiempo_real.hub import puede_recibir
+    from app.usuario import Usuario
+
+    esc.e.precio_dia(YUC, LIMON, "15", "rendimiento", esc.admin["id"])
+    autorizador = esc.e.colaborador("Daniel Autoriza", ["Comprador"])
+    esc.e.permiso(autorizador["id"], "autorizar_precios", YUC, esc.admin["id"])
+    pb = esc.crear_preboleta()
+    with psycopg.connect(bd_prueba.url, autocommit=True) as escucha:
+        escucha.execute("LISTEN preboletas_eventos")
+        r = esc.e.cliente.post(
+            f"/preboletas/{pb['id']}/propuestas", json={"precio_kg": "17"}, headers=esc.comprador["h"]
+        )
+        prop = r.json()["propuesta_id"]
+        r = esc.e.cliente.post(f"/propuestas/{prop}/rechazar", json={}, headers=autorizador["h"])
+        assert r.status_code == 200, r.text
+        eventos = [json.loads(n.payload) for n in escucha.notifies(timeout=2, stop_after=50)]
+    de_propuesta = [e for e in eventos if str(e["evento"]).startswith("propuesta.")]
+    assert {e["evento"] for e in de_propuesta} == {"propuesta.creada", "propuesta.resuelta"}
+
+    def usuario(
+        c: dict[str, Any], roles: set[str], unidad: int = YUC, permisos: frozenset[tuple[str, int]] = frozenset()
+    ) -> Usuario:
+        return Usuario(int(c["id"]), "x", "x@x.mx", unidad, frozenset(roles), permisos)
+
+    basculista = usuario(esc.basculista, {"Basculista"})
+    otro_comprador = usuario(esc.comprador2, {"Comprador"}, TEC)
+    dueno = usuario(esc.comprador, {"Comprador"})
+    autoriza = usuario(autorizador, {"Comprador"}, permisos=frozenset({("autorizar_precios", YUC)}))
+    admin = usuario(esc.admin, {"Admin"})
+    for evento in de_propuesta:
+        assert not puede_recibir(basculista, evento), evento
+        assert not puede_recibir(otro_comprador, evento), evento
+        assert puede_recibir(dueno, evento) and puede_recibir(autoriza, evento) and puede_recibir(admin, evento)
 
 
 def test_propuesta_igual_al_dia_se_aplica_sola(esc: Escenario) -> None:

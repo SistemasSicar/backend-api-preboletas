@@ -163,6 +163,23 @@ def test_reparto_de_eventos() -> None:
     assert puede_recibir(comprador, {"evento": "slot.actualizado", "unidad_negocio_id": 4})
 
 
+def test_reparto_de_eventos_de_propuestas() -> None:
+    """D2: propuesta.* solo a Admin, autorizar_precios en la unidad, quien la propuso y el dueño."""
+    evento = {"evento": "propuesta.creada", "unidad_negocio_id": 14, "comprador_id": 5, "propuesto_por_id": 5}
+    autoriza = Usuario(7, "X", "x@x.mx", 1, frozenset({"Comprador"}), frozenset({("autorizar_precios", 14)}))
+    autoriza_otra = Usuario(8, "X", "x@x.mx", 14, frozenset({"Comprador"}), frozenset({("autorizar_precios", 1)}))
+    assert puede_recibir(_usuario({"Admin"}), evento)
+    assert puede_recibir(_usuario({"Comprador"}, id_=5), evento)  # propuso y es el dueño
+    assert puede_recibir(_usuario({"Comprador"}, id_=9), {**evento, "propuesto_por_id": 9})  # solo propuso
+    assert puede_recibir(autoriza, evento)
+    assert not puede_recibir(autoriza_otra, evento)
+    assert not puede_recibir(_usuario({"Basculista"}, id_=6, unidad=14), evento)
+    assert not puede_recibir(_usuario({"Comprador"}, id_=6), evento)
+    assert not puede_recibir(_usuario({"Comprador"}, id_=6), {**evento, "evento": "propuesta.resuelta"})
+    # Evento incompleto (sin unidad): a nadie salvo el Admin.
+    assert not puede_recibir(autoriza, {"evento": "propuesta.creada", "comprador_id": 5})
+
+
 def test_permisos_del_usuario() -> None:
     u = Usuario(1, "X", "x@x.mx", 14, frozenset({"Comprador"}), frozenset({("autorizar_precios", 14)}))
     assert u.tiene_permiso("autorizar_precios", 14)
