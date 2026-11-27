@@ -100,6 +100,26 @@ def test_websocket_con_ticket(esc: Escenario) -> None:
         assert ws.receive_text() == "pong"
 
 
+def test_websocket_vence_y_pide_renovar(esc: Escenario, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S3: a la vida máxima se cierra con 4001 y la conexión sale del hub (ya no recibe eventos)."""
+    from app.rutas import sesion
+
+    monkeypatch.setattr(sesion, "VIDA_MAXIMA_WS_SEGUNDOS", 0.5)
+    hub = esc.e.servicios.hub
+    antes = hub.conectados
+    ticket = esc.e.cliente.post("/ws/ticket", headers=esc.comprador["h"]).json()["ticket"]
+    with esc.e.cliente.websocket_connect("/ws") as ws:
+        ws.send_json({"ticket": ticket})
+        assert ws.receive_json()["evento"] == "conectado"
+        assert hub.conectados == antes + 1
+        ws.send_text("ping")  # un ping no alarga la vida de la conexión
+        assert ws.receive_text() == "pong"
+        mensaje = ws.receive()
+        assert mensaje["type"] == "websocket.close"
+        assert mensaje["code"] == sesion.WS_RENOVAR == 4001
+    assert hub.conectados == antes
+
+
 def test_websocket_sin_ticket_valido(esc: Escenario) -> None:
     with esc.e.cliente.websocket_connect("/ws") as ws:
         ws.send_json({"ticket": "inventado"})

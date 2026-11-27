@@ -19,6 +19,10 @@ router = APIRouter(tags=["Sesión"])
 
 # Códigos de cierre del WebSocket (rango privado 4000-4999).
 WS_SIN_TICKET = 4401
+WS_RENOVAR = 4001  # Vida máxima cumplida: el cliente pide un ticket nuevo (revalida token, roles y unidad).
+# Vida máxima de una conexión. Menor que la del access token (60-90 min) para que una revocación
+# de rol, unidad o cuenta deje de recibir eventos a más tardar en este plazo.
+VIDA_MAXIMA_WS_SEGUNDOS = 15 * 60
 
 
 @router.get(
@@ -63,6 +67,8 @@ async def tiempo_real(ws: WebSocket) -> None:
     """
     Eventos de tiempo real según el rol: `{"evento": "preboleta.actualizada", "preboleta_id": 12, ...}`.
     El cliente vuelve a pedir el detalle por REST. Responde "pong" a "ping".
+    A los VIDA_MAXIMA_WS_SEGUNDOS se cierra con 4001: el cliente pide un ticket nuevo y se reconecta, y así
+    se vuelven a cargar sus roles, unidad y permisos (el usuario del ticket queda fijo mientras dura la conexión).
     """
     servicios = ws.app.state.servicios
     await ws.accept()
@@ -78,15 +84,22 @@ async def tiempo_real(ws: WebSocket) -> None:
         return
     clave = servicios.hub.registrar(ws, usuario)
     await ws.send_json({"evento": "conectado", "colaborador_id": usuario.colaborador_id})
+    loop = asyncio.get_running_loop()
+    limite = loop.time() + VIDA_MAXIMA_WS_SEGUNDOS
     try:
-        while True:
-            mensaje = await ws.receive_text()
+        while (restante := limite - loop.time()) > 0:
+            try:
+                mensaje = await asyncio.wait_for(ws.receive_text(), timeout=restante)
+            except TimeoutError:
+                break
             if mensaje == "ping":
                 await ws.send_text("pong")
     except WebSocketDisconnect:
-        pass
+        return
     finally:
+        # Antes de cerrar: durante el cierre ya no se le reparten eventos.
         servicios.hub.quitar(clave)
+    await _cerrar(ws, WS_RENOVAR, "Vida máxima de la conexión; vuelve a conectarte")
 
 
 async def _cerrar(ws: WebSocket, codigo: int, razon: str) -> None:

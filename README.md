@@ -46,6 +46,9 @@ El script revisa:
 - **Contrato:** `openapi.json`. Se regenera con `.venv\Scripts\python -m scripts.exportar_openapi`.
 - **Salud:** `GET /salud` muestra la base y el estado de las escuchas.
 - **Un solo worker:** corre con uno. Los tickets del WebSocket viven en memoria.
+- **WebSocket `/ws`:** se abre con un ticket de `POST /ws/ticket` (un uso, 60 s) en el primer mensaje. Cada
+  conexión vive como máximo **15 min** y se cierra con el código **4001**: el cliente pide un ticket nuevo y se
+  reconecta, y así se vuelven a validar su token, roles, unidad y permisos. 4401 = falta el ticket o no sirve.
 
 ### Producción
 
