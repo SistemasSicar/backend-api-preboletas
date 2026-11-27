@@ -147,7 +147,8 @@ tests/               pytest contra PostgreSQL temporal
     En CoreAPI, `CLIENTES_ENTRA__PREBOLETAS` debe ser igual al `ENTRA_CLIENT_ID` de esta API.
   - El token **nunca** se guarda ni se escribe en el log; solo vive en la tarea de sincronización en curso.
     Trátalo como un secreto: **`CORE_URL` debe ser red interna** (`http://127.0.0.1:7220` en el mismo servidor)
-    **o `https://`**, nunca `http://` a otra máquina.
+    **o `https://`**, nunca `http://` a otra máquina. La configuración lo exige: con `http://` hacia un host
+    que no sea `127.0.0.1`, `::1` o `localhost`, la API no arranca.
   - Si CoreAPI responde `401 token_expirado` (la sincronización se atrasó) o un 5xx, queda un aviso y se
     reintenta en el siguiente login. `401 llave_invalida`, `token_audiencia`, `token_invalido` y `403` son de
     configuración: quedan como error en el log (`core_configuracion`).

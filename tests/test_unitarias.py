@@ -257,3 +257,26 @@ def test_dataverse_con_timeout_y_dos_intentos(monkeypatch: pytest.MonkeyPatch) -
     assert url == "https://prueba.crm.dynamics.com"
     assert getattr(ajustes, "http_timeout", None) == TIMEOUT_DATAVERSE_SEGUNDOS == 15.0
     assert getattr(ajustes, "http_retries", None) == INTENTOS_DATAVERSE == 2
+
+
+# ----------------------------------------------------------------------
+# CORE_URL: el token del usuario no viaja en claro a otra máquina (B2)
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "url",
+    ["http://127.0.0.1:7220", "http://localhost:7220/", "http://[::1]:7220", "https://core.interna:7220"],
+)
+def test_core_url_aceptada(url: str) -> None:
+    base = configuracion("postgresql://sin-uso").model_dump()
+    assert Configuracion(_env_file=None, **{**base, "core_url": url}).core_url == url.rstrip("/")
+
+
+@pytest.mark.parametrize(
+    "url", ["http://10.0.0.5:7220", "http://core.interna:7220", "http://127.0.0.1.evil.com", "ftp://127.0.0.1", "7220"]
+)
+def test_core_url_rechazada(url: str) -> None:
+    from pydantic import ValidationError
+
+    base = configuracion("postgresql://sin-uso").model_dump()
+    with pytest.raises(ValidationError, match="CORE_URL"):
+        Configuracion(_env_file=None, **{**base, "core_url": url})

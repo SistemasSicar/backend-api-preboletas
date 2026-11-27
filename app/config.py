@@ -11,12 +11,15 @@ from __future__ import annotations
 from enum import StrEnum
 from functools import lru_cache
 from typing import Annotated, Self
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Clave de esta app en core.apps (CoreAPI guarda los roles de Azure por app).
 CLAVE_APP = "preboletas"
+# Hosts a los que CORE_URL puede ir por http:// (el token del usuario no sale del servidor).
+HOSTS_LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
 class Entorno(StrEnum):
@@ -97,6 +100,21 @@ class Configuracion(BaseSettings):
     @classmethod
     def _sin_diagonal_final(cls, valor: str) -> str:
         return valor.strip().rstrip("/")
+
+    @field_validator("core_url")
+    @classmethod
+    def _core_cifrado_o_local(cls, valor: str) -> str:
+        # Por CORE_URL viajan el access token del usuario y CORE_API_KEY: en claro solo dentro del mismo servidor.
+        partes = urlsplit(valor)
+        esquema, host = partes.scheme.lower(), (partes.hostname or "").lower()
+        if not host or esquema not in ("http", "https"):
+            raise ValueError("CORE_URL debe ser una URL http(s) completa (ej. http://127.0.0.1:7220).")
+        if esquema == "http" and host not in HOSTS_LOOPBACK:
+            raise ValueError(
+                "CORE_URL con http:// solo se permite hacia el mismo servidor (127.0.0.1, ::1 o localhost); "
+                "hacia otra máquina usa https://."
+            )
+        return valor
 
     @field_validator("dataverse_url")
     @classmethod
