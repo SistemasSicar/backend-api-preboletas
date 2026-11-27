@@ -102,7 +102,9 @@ class ClienteCoreApi:
             # CoreAPI sin base o sin las llaves de Microsoft: transitorio, no es de configuración.
             log.warning("CoreAPI no pudo verificar la cuenta: HTTP %s %s", r.status_code, codigo)
             raise ServicioNoDisponible(
-                "No se pudo verificar tu cuenta: CoreAPI no está disponible.", codigo="core_no_disponible"
+                "No se pudo verificar tu cuenta: CoreAPI no está disponible.",
+                codigo="core_no_disponible",
+                reintentar_en=5,
             )
         # 400 app_desconocida, 401 llave_invalida / token_audiencia / token_invalido / token_sin_permiso,
         # 403 llave_otra_app / sin_correo: configuración del servidor o del registro en Entra ID.

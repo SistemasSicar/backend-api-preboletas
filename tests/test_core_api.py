@@ -81,6 +81,7 @@ def test_core_sin_base_o_sin_llaves_de_microsoft_es_transitorio(core: CoreFalso,
     with pytest.raises(ServicioNoDisponible) as exc:
         _cliente().verificar(IDENTIDAD, TOKEN)
     assert exc.value.codigo == "core_no_disponible"
+    assert exc.value.reintentar_en == 5  # B4: la respuesta lleva Retry-After, como los otros 503.
 
 
 @pytest.mark.parametrize(
