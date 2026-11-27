@@ -206,13 +206,22 @@ _SELECT_AVISOS = """
            n.destinatario_id, COALESCE(c.nombre, c.correo) AS destinatario,
            i.tipo AS incidencia_tipo,
            COALESCE((
-               SELECT json_agg(json_build_object('canal', e.canal, 'estado', e.estado, 'error', e.ultimo_error)
-                               ORDER BY e.canal)
-                 FROM preboletas.notificaciones e
-                -- Los envíos por correo y push nacen en la misma transacción que el aviso de la campana:
-                -- mismo destinatario, mismo mensaje y mismo instante.
-                WHERE e.destinatario_id = n.destinatario_id AND e.creado_at = n.creado_at
-                  AND e.mensaje = n.mensaje AND e.canal <> 'app'
+               SELECT json_agg(json_build_object('canal', x.canal, 'estado', x.estado, 'error', x.ultimo_error)
+                               ORDER BY x.canal)
+                 FROM (
+                       -- Los envíos por correo y push nacen en la misma transacción que el aviso de la campana,
+                       -- justo después de él: mismo destinatario, mismo instante y mismas referencias. No se
+                       -- compara el mensaje: el del push es solo el tipo de aviso y el folio (V8). Por canal, el
+                       -- más cercano después de este aviso.
+                       SELECT DISTINCT ON (e.canal) e.canal, e.estado, e.ultimo_error
+                         FROM preboletas.notificaciones e
+                        WHERE e.destinatario_id = n.destinatario_id AND e.creado_at = n.creado_at
+                          AND e.canal <> 'app' AND e.id > n.id
+                          AND e.preboleta_id IS NOT DISTINCT FROM n.preboleta_id
+                          AND e.incidencia_id IS NOT DISTINCT FROM n.incidencia_id
+                          AND e.propuesta_id IS NOT DISTINCT FROM n.propuesta_id
+                        ORDER BY e.canal, e.id
+                      ) x
            ), '[]') AS entregas
       FROM preboletas.notificaciones n
       JOIN core.colaboradores c ON c.id = n.destinatario_id

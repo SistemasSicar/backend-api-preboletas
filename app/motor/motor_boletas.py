@@ -379,6 +379,8 @@ def crear_conciliacion(
         [*basculistas(op.con, b["unidad_negocio_id"]), pb["comprador_id"] if pb else None, *admins(op.con)],
         f"{NOMBRE_INCIDENCIA[tipo]} en {nombre_unidad(op.con, b['unidad_negocio_id'])}: la boleta {b['folio']} "
         f"({b['proveedor_nombre'] or 'sin proveedor'}) quedó por conciliar.",
+        push="Boleta por conciliar",
+        folio_push=str(b["folio"]),
         preboleta_id=pb["id"] if pb else None,
         incidencia_id=inc_id,
     )

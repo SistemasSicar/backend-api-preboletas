@@ -304,6 +304,54 @@ def test_permisos_y_canales(esc: Escenario) -> None:
 # ----------------------------------------------------------------------
 # Avisos: campana, correo y push
 # ----------------------------------------------------------------------
+def test_push_solo_lleva_tipo_de_aviso_y_folio(esc: Escenario) -> None:
+    """
+    V8: el push se ve en la pantalla de bloqueo y pasa por Expo y FCM: título = tipo de aviso, cuerpo = folio,
+    data = solo ids. Nunca precios, proveedor, cajas, kilos ni observaciones. La campana y el correo no cambian.
+    """
+    esc.e.precio_dia(YUC, LIMON, "15", "rendimiento", esc.admin["id"])
+    for quien, token in ((esc.comprador, "ExponentPushToken[comprador]"), (esc.admin, "ExponentPushToken[admin]")):
+        r = esc.e.cliente.put(
+            f"/colaboradores/{quien['id']}/canales", json={"correo": False, "push": True}, headers=esc.admin["h"]
+        )
+        assert r.status_code == 200, r.text
+        r = esc.e.cliente.post("/dispositivos", json={"token": token, "plataforma": "android"}, headers=quien["h"])
+        assert r.status_code == 200
+    pb = esc.crear_preboleta(precio_kg="16")  # Nueva propuesta de precio → Admin
+    folio_pb = pb["folio"]
+    r = esc.e.cliente.post(f"/propuestas/{pb['propuesta_id']}/autorizar", json={}, headers=esc.admin["h"])
+    assert r.status_code == 200, r.text  # Propuesta autorizada → comprador
+    esc.entrada(pb["id"], 10)  # faltante → Incidencia de cantidad
+    esc.e.procesar(esc.e.boleta(YUC, "MP2520", bruto="7780", tara="7600"))  # 10 cajas de 18 kg; libera la báscula
+    # La única carga completó su boleta: se cerró sola con incidencias. El cierre a mano, en otra.
+    pb2 = esc.crear_preboleta()
+    observacion = "Pagó $9.99 en efectivo, 37 cajas y 512 kg de MP2520"
+    r = esc.e.cliente.post(
+        f"/preboletas/{pb2['id']}/cierre-manual", json={"observacion": observacion}, headers=esc.comprador["h"]
+    )
+    assert r.status_code == 200, r.text  # Cierre a mano → Admin
+    enviar_pendientes(esc.e.servicios.bd, esc.e.push)
+
+    enviados = {(m["tokens"][0], m["titulo"], m["cuerpo"]) for m in esc.e.push.mensajes}
+    assert ("ExponentPushToken[admin]", "Nueva propuesta de precio", folio_pb) in enviados
+    assert ("ExponentPushToken[comprador]", "Propuesta autorizada", folio_pb) in enviados
+    assert ("ExponentPushToken[comprador]", "Incidencia de cantidad", folio_pb) in enviados
+    assert ("ExponentPushToken[admin]", "Preboleta cerrada con incidencias", folio_pb) in enviados
+    assert ("ExponentPushToken[admin]", "Cierre a mano", pb2["folio"]) in enviados
+    proveedor = esc.e.uno("SELECT proveedor_nombre FROM preboletas.preboletas WHERE id = %s", pb["id"])
+    for m in esc.e.push.mensajes:
+        texto = f"{m['titulo']} {m['cuerpo']}"
+        assert m["cuerpo"] in (folio_pb, pb2["folio"]), m
+        for prohibido in ("$", "16", "cajas", "kg", "MP2520", proveedor["proveedor_nombre"], "efectivo", "Pagó"):
+            assert prohibido not in texto, (prohibido, m)
+        assert set(m["datos"]) <= {"preboleta_id", "incidencia_id", "propuesta_id"}
+        assert m["datos"]["preboleta_id"] in (pb["id"], pb2["id"])
+    # La campana conserva el texto completo.
+    campana = esc.e.todos("SELECT mensaje FROM preboletas.notificaciones WHERE canal = 'app' ORDER BY id")
+    assert any(observacion in f["mensaje"] for f in campana)
+    assert any("$16" in f["mensaje"] or "16.00" in f["mensaje"] for f in campana)
+
+
 def test_envio_de_avisos(esc: Escenario) -> None:
     esc.e.cliente.put(
         f"/colaboradores/{esc.comprador['id']}/canales", json={"correo": True, "push": True}, headers=esc.admin["h"]

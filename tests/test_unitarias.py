@@ -180,6 +180,14 @@ def test_reparto_de_eventos_de_propuestas() -> None:
     assert not puede_recibir(autoriza, {"evento": "propuesta.creada", "comprador_id": 5})
 
 
+def test_titulo_y_cuerpo_del_push() -> None:
+    from app.trabajos.envio_notificaciones import titulo_y_cuerpo_push
+
+    assert titulo_y_cuerpo_push("Nueva propuesta de precio PB-0123") == ("Nueva propuesta de precio", "PB-0123")
+    assert titulo_y_cuerpo_push("Boleta por conciliar BMP-000045") == ("Boleta por conciliar", "BMP-000045")
+    assert titulo_y_cuerpo_push("Aviso") == ("Aviso", "")
+
+
 def test_permisos_del_usuario() -> None:
     u = Usuario(1, "X", "x@x.mx", 14, frozenset({"Comprador"}), frozenset({("autorizar_precios", 14)}))
     assert u.tiene_permiso("autorizar_precios", 14)

@@ -23,7 +23,6 @@ log = logging.getLogger(__name__)
 INTERVALO_S = 30
 MAX_INTENTOS = 5
 LOTE = 50
-TITULO_PUSH = "Preboletas"
 
 
 def enviar_pendientes(bd: BaseDatos, push: EnviadorPush) -> int:
@@ -67,8 +66,10 @@ def _enviar_push(con: Conexion, push: EnviadorPush, n: dict[str, Any]) -> None:
     if not tokens:
         _fallida(con, n["id"], "sin_dispositivos")
         return
+    titulo, cuerpo = titulo_y_cuerpo_push(n["mensaje"])
+    # Solo los ids que la app necesita para abrir la pantalla del aviso.
     datos = {k: n[k] for k in ("preboleta_id", "incidencia_id", "propuesta_id") if n[k] is not None}
-    resultados = push.enviar(tokens, TITULO_PUSH, n["mensaje"], datos)
+    resultados = push.enviar(tokens, titulo, cuerpo, datos)
     for r in resultados:
         if r.token_invalido:
             con.execute(
@@ -94,6 +95,15 @@ def _enviar_push(con: Conexion, push: EnviadorPush, n: dict[str, Any]) -> None:
             "UPDATE preboletas.notificaciones SET intentos = intentos + 1, ultimo_error = %s WHERE id = %s",
             (error, n["id"]),
         )
+
+
+def titulo_y_cuerpo_push(mensaje: str) -> tuple[str, str]:
+    """
+    La fila `push` guarda "<tipo de aviso> <folio>" (Operacion.notificar): título = tipo, cuerpo = folio.
+    Los folios (PB-0123, BMP-…) no llevan espacios.
+    """
+    tipo, _, folio = mensaje.strip().rpartition(" ")
+    return (tipo, folio) if tipo else (folio, "")
 
 
 class EnvioNotificaciones(threading.Thread):

@@ -256,6 +256,7 @@ def guardar_precio(
         op.notificar(
             [pr["propuesto_por_id"]],
             f"Tu propuesta para {folio(pr['preboleta_id'])} se resolvió sola: el precio del día quedó igual.",
+            push="Propuesta resuelta sola",
             preboleta_id=pr["preboleta_id"],
             propuesta_id=pr["id"],
         )

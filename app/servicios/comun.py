@@ -137,6 +137,8 @@ class Operacion:
         destinatarios: Iterable[int | None],
         mensaje: str,
         *,
+        push: str,
+        folio_push: str | None = None,
         preboleta_id: int | None = None,
         incidencia_id: int | None = None,
         propuesta_id: int | None = None,
@@ -146,7 +148,13 @@ class Operacion:
         Un aviso por persona (sin repetir). El canal `app` (la campana) siempre se crea y nace
         enviado; `correo` y `push` nacen pendientes según los canales de cada persona y los envía
         el trabajo de fondo.
+
+        `mensaje` es el texto completo (campana y correo). El push se ve en la pantalla de bloqueo y pasa
+        por Expo y FCM: lleva SOLO el tipo de aviso (`push`, ej. "Nueva propuesta de precio") y el folio
+        (`folio_push`; por omisión, el de la preboleta). Nunca precios, proveedor, cajas, kilos ni observaciones.
         """
+        folio_aviso = folio_push or (folio(preboleta_id) if preboleta_id is not None else "")
+        texto_push = f"{push} {folio_aviso}".strip()
         vistos: set[int] = set()
         for d in destinatarios:
             if d is None or d in vistos or (excluir_a_quien_actua and d == self.quien):
@@ -165,11 +173,11 @@ class Operacion:
                 """
                 INSERT INTO preboletas.notificaciones
                     (preboleta_id, incidencia_id, propuesta_id, destinatario_id, canal, mensaje)
-                SELECT %s, %s, %s, c.colaborador_id, c.canal, %s
+                SELECT %s, %s, %s, c.colaborador_id, c.canal, CASE c.canal WHEN 'push' THEN %s ELSE %s END
                   FROM preboletas.canales_colaborador c
                  WHERE c.colaborador_id = %s
                 """,
-                (preboleta_id, incidencia_id, propuesta_id, mensaje, d),
+                (preboleta_id, incidencia_id, propuesta_id, texto_push, mensaje, d),
             )
             assert fila is not None
             self.evento("notificacion.nueva", destinatario_id=d, notificacion_id=int(fila["id"]))

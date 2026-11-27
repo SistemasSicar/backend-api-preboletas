@@ -509,7 +509,12 @@ def cambiar_comprador(op: Operacion, usuario: Usuario, preboleta_id: int, nuevo:
         f"{f}: comprador {nombre_colaborador(op.con, antes)} → {nuevo_nombre}",
         preboleta_id=pb["id"],
     )
-    op.notificar([antes, nuevo], f"{f} cambió de comprador: ahora es de {nuevo_nombre}.", preboleta_id=pb["id"])
+    op.notificar(
+        [antes, nuevo],
+        f"{f} cambió de comprador: ahora es de {nuevo_nombre}.",
+        push="Cambio de comprador",
+        preboleta_id=pb["id"],
+    )
     # Se avisa a los dos compradores: el anterior deja de verla y el nuevo empieza a verla.
     cantidad.evento_preboleta(op, pb)
     pb["comprador_id"] = nuevo

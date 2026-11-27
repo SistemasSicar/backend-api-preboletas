@@ -151,9 +151,12 @@ class CoreDePrueba:
 class PushDePrueba:
     enviados: list[tuple[list[str], str]] = field(default_factory=list)
     invalidos: set[str] = field(default_factory=set)
+    # Todo lo que viaja a Expo (y se ve en la pantalla de bloqueo): título, cuerpo y data.
+    mensajes: list[dict[str, Any]] = field(default_factory=list)
 
     def enviar(self, tokens: list[str], titulo: str, cuerpo: str, datos: dict[str, Any]) -> list[ResultadoPush]:
         self.enviados.append((tokens, cuerpo))
+        self.mensajes.append({"tokens": tokens, "titulo": titulo, "cuerpo": cuerpo, "datos": datos})
         return [
             ResultadoPush(t, ok=False, error="DeviceNotRegistered")
             if t in self.invalidos

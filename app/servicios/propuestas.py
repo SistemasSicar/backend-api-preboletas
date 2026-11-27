@@ -202,6 +202,7 @@ def proponer(
         f"{usuario.nombre} propone {aviso_precio}{aviso_tipo} para {destino}. Requiere autorización.".replace(
             "  ", " "
         ),
+        push="Nueva propuesta de precio",
         preboleta_id=pb["id"],
         propuesta_id=prop_id,
         excluir_a_quien_actua=True,
@@ -279,6 +280,7 @@ def resolver(op: Operacion, usuario: Usuario, propuesta_id: int, decision: str, 
     op.notificar(
         [pr["propuesto_por_id"]],
         f"Tu propuesta para {folio(pb['id'])} fue {decision} por {usuario.nombre}.",
+        push=f"Propuesta {decision}",
         preboleta_id=pb["id"],
         propuesta_id=propuesta_id,
     )

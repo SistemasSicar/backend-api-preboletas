@@ -166,6 +166,10 @@ tests/               pytest contra PostgreSQL temporal
     `propuestas_pendientes`, también en la lista), en la bitácora (movimientos `propuesta_*`) y en los eventos
     `propuesta.*` del WebSocket. Autorizar o rechazar una que no ves responde 404; una que ves sin el permiso, 403.
   - Lo demás responde **404**.
+- **Contenido de los push:** se ven en la pantalla de bloqueo y pasan por Expo y FCM, así que llevan **solo** el tipo
+  de aviso (título) y el folio (cuerpo), ej. "Nueva propuesta de precio" / `PB-0123`. Nunca precios, proveedor,
+  cajas, kilos ni observaciones. El `data` lleva solo los ids para abrir la pantalla (`preboleta_id`,
+  `incidencia_id`, `propuesta_id`). La campana (`GET /notificaciones`) y el correo conservan el texto completo.
 - **Bitácora:** cada acción deja un `movimiento`, con quién la hizo o "Sistema". Los avisos de tiempo real salen con `pg_notify` en la misma transacción, así nunca se avisa algo que se revirtió.
 - **Orden de candados:** siempre báscula → carga → preboleta. Así ni el motor ni las peticiones se bloquean entre sí.
 - **Correcciones al prototipo** (acordadas en el plan):

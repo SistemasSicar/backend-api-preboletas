@@ -83,6 +83,7 @@ def crear_incidencia_cantidad(
     op.notificar(
         [pb["comprador_id"], *admins(op.con)],
         f"{NOMBRE_INCIDENCIA[tipo]} en {folio(pb['id'])} ({pb['proveedor_nombre']}): {a} cajas, {palabra} {limite}.",
+        push="Incidencia de cantidad",
         preboleta_id=pb["id"],
         incidencia_id=inc_id,
     )
@@ -188,7 +189,10 @@ def cerrar(op: Operacion, pb: dict[str, Any], resultado: str, *, manual: bool) -
     _evento_pb(op, pb, estado=resultado)
     if resultado == "terminado_con_incidencias":
         op.notificar(
-            [pb["comprador_id"], *admins(op.con)], f"{folio(pb['id'])} se cerró con incidencias.", preboleta_id=pb["id"]
+            [pb["comprador_id"], *admins(op.con)],
+            f"{folio(pb['id'])} se cerró con incidencias.",
+            push="Preboleta cerrada con incidencias",
+            preboleta_id=pb["id"],
         )
 
 
@@ -322,6 +326,7 @@ def cierre_manual(op: Operacion, usuario: Usuario, preboleta_id: int, observacio
         [pb["comprador_id"], *admins(op.con)],
         f"{usuario.nombre} cerró a mano {f} ({pb['proveedor_nombre']}) con {a} de {pb['cajas_negociadas']} cajas. "
         f"Observación: {obs}",
+        push="Cierre a mano",
         preboleta_id=pb["id"],
         incidencia_id=inc_id,
         excluir_a_quien_actua=True,
@@ -370,6 +375,7 @@ def resolver_incidencia_cantidad(
         op.notificar(
             [pb["comprador_id"]],
             f"{usuario.nombre} {verbo} la {nombre.lower()} de {f}.",
+            push=f"Incidencia de cantidad {decision}",
             preboleta_id=pb["id"],
             incidencia_id=incidencia_id,
         )
