@@ -259,6 +259,22 @@ def test_dado_de_alta_sin_vincular_entra_con_core_caido(esc: Escenario) -> None:
     assert esc.e.uno("SELECT entra_oid FROM core.colaboradores WHERE id = %s", nuevo["id"])["entra_oid"] is None
 
 
+def test_reconocida_por_correo_queda_en_el_log_una_vez(esc: Escenario, caplog: pytest.LogCaptureFixture) -> None:
+    """V1: la primera vez que una cuenta entra por correo queda en el log quién, con qué correo y con qué oid."""
+    import logging
+
+    nuevo = esc.e.colaborador("Paola Nueva", ["Comprador"], vinculado=False)
+    with caplog.at_level(logging.WARNING, logger="app.servicios.colaboradores"):
+        assert esc.e.cliente.get("/yo", headers=nuevo["h"]).status_code == 200
+        assert esc.e.cliente.get("/preboletas", headers=nuevo["h"]).status_code == 200  # no se repite
+        assert esc.e.cliente.get("/yo", headers=esc.comprador["h"]).status_code == 200  # ya vinculado: nada
+    registros = [r for r in caplog.records if r.name == "app.servicios.colaboradores"]
+    assert len(registros) == 1
+    texto = registros[0].getMessage()
+    assert f"colaborador_id={nuevo['id']}" in texto
+    assert f"correo={nuevo['correo']}" in texto and f"entra_oid={nuevo['oid']}" in texto
+
+
 def test_correo_ligado_a_otra_cuenta_no_entra(esc: Escenario) -> None:
     """Si el colaborador ya está ligado a OTRA cuenta de Microsoft, el correo no basta (como en CoreAPI)."""
     otra_cuenta = "6f1c2b1e-0000-4000-8000-0000000000bb"

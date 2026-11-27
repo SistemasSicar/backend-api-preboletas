@@ -140,6 +140,11 @@ tests/               pytest contra PostgreSQL temporal
   - Primero por su cuenta de Microsoft (`entra_oid`).
   - Si aún no se vincula, por su correo, entre los colaboradores sin cuenta ligada.
   - Si el correo pertenece a un colaborador ligado a otra cuenta de Microsoft, no entra.
+  - **Riesgo aceptado (V1):** el correo sale del token (`email`, `upn`, `preferred_username`), que en invitados,
+    cuentas B2B, @gmail o @outlook no es un dominio verificado. No se rechazan esas cuentas. Para auditarlo, la
+    primera vez que una cuenta entra por correo queda un `WARNING` en el log de esta API
+    (`Cuenta reconocida por correo (primera vinculación): colaborador_id=… correo=… entra_oid=…`), una vez por
+    cuenta mientras el proceso siga vivo. CoreAPI registra lo mismo al guardar el vínculo.
 
   Después le pide a CoreAPI **en segundo plano** que guarde el vínculo, el nombre y la copia de roles. Si CoreAPI está caída, la gente igual entra. Solo se atrasa la copia de roles, que se usa para los avisos a Admin y basculistas, y se pone al día en el siguiente login. Dar de alta colaboradores sí requiere CoreAPI (panel de SICAR Core).
 

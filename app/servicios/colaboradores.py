@@ -7,6 +7,8 @@ Los colaboradores y sus roles son de `core` (los escribe CoreAPI): aquí solo se
 
 from __future__ import annotations
 
+import logging
+import threading
 from typing import Any
 
 from app.bd import Conexion
@@ -15,6 +17,31 @@ from app.errores import AccesoDenegado, NoEncontrado, SolicitudInvalida
 from app.seguridad.token import IdentidadToken
 from app.servicios.comun import Operacion, nombre_colaborador, nombre_unidad
 from app.usuario import PERMISOS, ROLES_APP, Usuario
+
+log = logging.getLogger(__name__)
+
+# Cuentas de Microsoft ya registradas en el log como reconocidas por correo (una vez por proceso, no en cada petición).
+_reconocidas_por_correo: set[str] = set()
+_candado_reconocidas = threading.Lock()
+
+
+def _registrar_reconocida_por_correo(identidad: IdentidadToken, colaborador_id: int, correo: str) -> None:
+    """
+    V1: el correo del token (claim email, upn o preferred_username) puede no ser confiable (invitados, cuentas B2B,
+    @gmail, @outlook) y se aceptó el riesgo. Para poder auditarlo, la primera vez que una cuenta entra por correo
+    queda en el log quién, con qué correo y con qué oid. El vínculo lo guarda CoreAPI (que también lo registra).
+    """
+    with _candado_reconocidas:
+        if identidad.entra_oid in _reconocidas_por_correo:
+            return
+        _reconocidas_por_correo.add(identidad.entra_oid)
+    log.warning(
+        "Cuenta reconocida por correo (primera vinculación): colaborador_id=%s correo=%s entra_oid=%s nombre_token=%s",
+        colaborador_id,
+        correo,
+        identidad.entra_oid,
+        identidad.nombre,
+    )
 
 
 def cargar_usuario(con: Conexion, identidad: IdentidadToken) -> Usuario | None:
@@ -38,6 +65,8 @@ def cargar_usuario(con: Conexion, identidad: IdentidadToken) -> Usuario | None:
             "WHERE correo = %s AND entra_oid IS NULL",
             (identidad.correo.strip().lower(),),
         ).fetchone()
+        if fila is not None:
+            _registrar_reconocida_por_correo(identidad, int(fila["id"]), str(fila["correo"]))
     if fila is None:
         return None
     permisos = con.execute(
