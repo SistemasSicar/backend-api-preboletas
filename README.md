@@ -171,6 +171,12 @@ tests/               pytest contra PostgreSQL temporal
     `propuestas_pendientes`, también en la lista), en la bitácora (movimientos `propuesta_*`) y en los eventos
     `propuesta.*` del WebSocket. Autorizar o rechazar una que no ves responde 404; una que ves sin el permiso, 403.
   - Lo demás responde **404**.
+- **Riesgo aceptado (V7): `NOTIFY preboletas_eventos` sin control de origen.** El hub reenvía al WebSocket el JSON
+  de ese canal tal como llega, y en PostgreSQL cualquier rol conectado a `sicar` puede hacer `NOTIFY` (por ejemplo
+  `core_api` o Power Automate). Un rol ajeno podría inyectar eventos con un `destinatario_id`, `comprador_id` o
+  `propuesto_por_id` arbitrario. El impacto es bajo: los eventos solo llevan ids, los clientes solo vuelven a pedir
+  los datos por REST (que aplica sus propios permisos) y el socket no ejecuta acciones. Mitigación: que solo
+  `preboletas_api` y los roles de confianza puedan conectarse a `sicar`.
 - **Contenido de los push:** se ven en la pantalla de bloqueo y pasan por Expo y FCM, así que llevan **solo** el tipo
   de aviso (título) y el folio (cuerpo), ej. "Nueva propuesta de precio" / `PB-0123`. Nunca precios, proveedor,
   cajas, kilos ni observaciones. El `data` lleva solo los ids para abrir la pantalla (`preboleta_id`,
