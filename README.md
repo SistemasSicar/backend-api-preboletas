@@ -60,8 +60,12 @@ servicio de Windows, su carpeta de trabajo debe ser esta):
 - `--factory`: el punto de entrada es la fábrica `app.main:crear_app` (sin `--reload` en producción).
 - `--host 127.0.0.1`: solo Apache (y el panel, en el mismo servidor) la alcanzan; no se expone directo.
 - `--workers 1`: obligatorio (tickets del WebSocket en memoria y un solo juego de hilos de fondo).
-- `--proxy-headers --forwarded-allow-ips 127.0.0.1`: toma la IP real de `X-Forwarded-For` solo si la petición
-  viene de Apache o del panel (127.0.0.1); así el límite por minuto de la página pública del QR es por persona.
+- `--proxy-headers --forwarded-allow-ips 127.0.0.1`: uvicorn llena `request.client.host` con la IP de
+  `X-Forwarded-For` solo si la petición viene de Apache o del panel (127.0.0.1). **No** cambia el encabezado.
+- **Límite de la página pública del QR (`ip_cliente`):** se cuenta por la **última** entrada de `X-Forwarded-For`,
+  que es la que agrega Apache (o la única que reenvía el panel); las anteriores las puede escribir el cliente y se
+  ignoran. Sin el encabezado, `request.client.host`. Supone **un solo** proxy delante (Apache): con un balanceador
+  antes, la última entrada sería la del balanceador y todos compartirían el cupo.
 - `--no-access-log`: el log de accesos no se necesita y no debe guardar rutas con tokens (ej. `/publico/qr/<token>`).
 - En el `.env`: `ENTORNO=produccion` (apaga `/docs`, `/redoc` y `/openapi.json`). Valores de producción en `.env.example`.
 - Apache debe permitir el WebSocket hacia `/ws` (`mod_proxy_wstunnel`, o `upgrade=websocket` en `ProxyPass`).

@@ -160,11 +160,13 @@ def publico_qr(token: str, request: Request, servicios: ServiciosDep) -> Prebole
 
 def ip_cliente(request: Request) -> str:
     """
-    IP de quien abre el QR. La página la sirve el panel (que llama desde su servidor) y reenvía
-    la IP original en X-Forwarded-For; sin ese encabezado, la de la conexión. El token del QR es
-    un UUID aleatorio: el límite protege la carga, no es lo que impide adivinar tokens.
+    IP de quien abre el QR. La API está detrás de UN proxy (Apache), que AGREGA la IP real al FINAL
+    de X-Forwarded-For; el panel reenvía una sola IP. Lo anterior al último valor lo puede escribir
+    el cliente, así que solo se confía en el último (igual que src/lib/ip.ts del panel). Sin ese
+    encabezado, la de la conexión. El token del QR es un UUID aleatorio: el límite protege la carga,
+    no es lo que impide adivinar tokens.
     """
-    reenviada = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    if reenviada:
-        return reenviada
+    partes = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+    if partes:
+        return partes[-1][:45]
     return request.client.host if request.client else "desconocida"

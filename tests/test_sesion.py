@@ -144,7 +144,16 @@ def test_limite_publico_usa_la_ip_reenviada_por_el_panel(esc: Escenario) -> None
     for _ in range(5):
         esc.e.cliente.get(ruta, headers={"X-Forwarded-For": "10.0.0.1"})
     assert esc.e.cliente.get(ruta, headers={"X-Forwarded-For": "10.0.0.1"}).status_code == 429
-    assert esc.e.cliente.get(ruta, headers={"X-Forwarded-For": "10.0.0.2, 1.1.1.1"}).status_code == 404
+    assert esc.e.cliente.get(ruta, headers={"X-Forwarded-For": "10.0.0.2"}).status_code == 404
+
+
+def test_limite_publico_no_se_salta_con_un_x_forwarded_for_inventado(esc: Escenario) -> None:
+    """B1/S1: Apache agrega la IP real AL FINAL; lo de antes lo escribe el cliente y no cuenta."""
+    ruta = "/publico/qr/00000000-0000-0000-0000-000000000000"
+    for _ in range(5):
+        esc.e.cliente.get(ruta, headers={"X-Forwarded-For": "10.0.0.1"})
+    assert esc.e.cliente.get(ruta, headers={"X-Forwarded-For": "9.9.9.9, 10.0.0.1"}).status_code == 429
+    assert esc.e.cliente.get(ruta, headers={"X-Forwarded-For": "10.0.0.1, 9.9.9.9"}).status_code == 404
 
 
 def test_resumen_de_pendientes(esc: Escenario) -> None:
