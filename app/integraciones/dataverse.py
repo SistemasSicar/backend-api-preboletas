@@ -20,11 +20,25 @@ from app.errores import ErrorServicioExterno, ServicioNoDisponible
 
 log = logging.getLogger(__name__)
 
-# Tiempo máximo por intento y número de intentos ante fallas de red. Sin esto, el SDK espera 10 s por intento
-# y reintenta hasta 5 veces: un Dataverse colgado retenía la petición (y un hilo) cerca de un minuto.
-# Las tablas virtuales de F&O tardan 1-3 s normalmente; con esto el peor caso es ~30 s y luego 503.
+# Límites ante un Dataverse o un Entra ID colgados (las tablas virtuales de F&O tardan 1-3 s normalmente).
+#
+# - Consultas (SDK): TIMEOUT_DATAVERSE_SEGUNDOS por intento e INTENTOS_DATAVERSE intentos EN TOTAL, con 0.5 s
+#   de espera entre ellos. Sin esto, el SDK hacía hasta 5 intentos de 10 s.
+# - Token (ClientSecretCredential, azure-core): TIMEOUT_CREDENCIAL_SEGUNDOS para conectar y para leer, y
+#   REINTENTOS_CREDENCIAL reintento (2 intentos, sin espera). Sin esto, azure-core espera hasta 300 s y reintenta
+#   hasta 10 veces.
+#
+# Los tiempos son de requests: se miden por conexión y por LECTURA sin datos, no sobre el total. Un servidor
+# que manda bytes muy despacio puede pasarse; el caso que se cubre es el que no responde. Peor caso real, por
+# consulta, antes del 503:
+# - Token y metadatos en caché (lo normal): 2 x 15 s + 0.5 s ≈ 31 s.
+# - Al renovar el token (≈ cada hora): + 2 x 10 s ≈ 51 s.
+# - Primera consulta tras arrancar: MSAL descubre el inquilino y pide el token (hasta 3 peticiones de 2 x 10 s)
+#   y el SDK resuelve los metadatos de la tabla (otra petición de 2 x 15 s): ≈ 2 min. Solo pasa una vez.
 TIMEOUT_DATAVERSE_SEGUNDOS = 15.0
 INTENTOS_DATAVERSE = 2
+TIMEOUT_CREDENCIAL_SEGUNDOS = 10.0
+REINTENTOS_CREDENCIAL = 1
 
 Fila = dict[str, Any]
 
@@ -166,6 +180,9 @@ class ConsultorDataverse:
                 tenant_id=self._cfg.entra_tenant_id,
                 client_id=self._cfg.dataverse_client_id,
                 client_secret=self._cfg.dataverse_client_secret.get_secret_value(),
+                connection_timeout=TIMEOUT_CREDENCIAL_SEGUNDOS,
+                read_timeout=TIMEOUT_CREDENCIAL_SEGUNDOS,
+                retry_total=REINTENTOS_CREDENCIAL,
             )
             ajustes = DataverseConfig(http_timeout=TIMEOUT_DATAVERSE_SEGUNDOS, http_retries=INTENTOS_DATAVERSE)
             self._cliente = DataverseClient(self._cfg.dataverse_url, credencial, ajustes)

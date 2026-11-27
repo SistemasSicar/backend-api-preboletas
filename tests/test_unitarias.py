@@ -240,23 +240,41 @@ def test_documentacion_apagada_en_produccion(ruta: str) -> None:
 # Dataverse: tiempo máximo por intento y pocos reintentos
 # ----------------------------------------------------------------------
 def test_dataverse_con_timeout_y_dos_intentos(monkeypatch: pytest.MonkeyPatch) -> None:
+    import azure.identity
     import PowerPlatform.Dataverse.client as sdk
 
-    from app.integraciones.dataverse import INTENTOS_DATAVERSE, TIMEOUT_DATAVERSE_SEGUNDOS, ConsultorDataverse
+    from app.integraciones.dataverse import (
+        INTENTOS_DATAVERSE,
+        REINTENTOS_CREDENCIAL,
+        TIMEOUT_CREDENCIAL_SEGUNDOS,
+        TIMEOUT_DATAVERSE_SEGUNDOS,
+        ConsultorDataverse,
+    )
 
     creados: list[tuple[str, object]] = []
+    credenciales: list[dict[str, object]] = []
 
     class ClienteFalso:
         def __init__(self, url: str, credencial: object, config: object = None) -> None:
             creados.append((url, config))
 
+    class CredencialFalsa:
+        def __init__(self, **kwargs: object) -> None:
+            credenciales.append(kwargs)
+
     monkeypatch.setattr(sdk, "DataverseClient", ClienteFalso)
+    monkeypatch.setattr(azure.identity, "ClientSecretCredential", CredencialFalsa)
     consultor = ConsultorDataverse(configuracion("postgresql://sin-uso"))
     consultor._sdk()  # Crea el cliente (sin salir a la red).
     ((url, ajustes),) = creados
     assert url == "https://prueba.crm.dynamics.com"
     assert getattr(ajustes, "http_timeout", None) == TIMEOUT_DATAVERSE_SEGUNDOS == 15.0
     assert getattr(ajustes, "http_retries", None) == INTENTOS_DATAVERSE == 2
+    # B3: la credencial (token de Entra ID) también tiene límite; si no, azure-core espera 300 s y 10 reintentos.
+    (ajustes_credencial,) = credenciales
+    assert ajustes_credencial["connection_timeout"] == TIMEOUT_CREDENCIAL_SEGUNDOS == 10.0
+    assert ajustes_credencial["read_timeout"] == TIMEOUT_CREDENCIAL_SEGUNDOS
+    assert ajustes_credencial["retry_total"] == REINTENTOS_CREDENCIAL == 1
 
 
 # ----------------------------------------------------------------------
