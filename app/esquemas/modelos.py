@@ -122,6 +122,24 @@ class FrutaD365(BaseModel):
     nombre: str
 
 
+class SugerenciaProveedor(BaseModel):
+    """
+    Datos para llenar (editables) la captura de una preboleta al elegir el proveedor. Nunca lleva el folio
+    ni otros datos de la preboleta de donde salen. `null` = no se llena ese campo.
+    """
+
+    unidad_negocio_id: int | None = Field(
+        description="La de D365 (`unidad_d365`) si opera; si D365 no trae, la de su última preboleta si opera."
+    )
+    unidad_origen: Literal["d365", "ultima_preboleta"] | None
+    producto_codigo: str | None = Field(
+        description="Fruta de su última preboleta. El cliente la usa solo si está en su lista de /frutas."
+    )
+    producto_nombre: str | None
+    tipo_caja_id: int | None = Field(description="Caja de su última preboleta, si sigue activa y permitida.")
+    de_ultima_preboleta: bool = Field(description="Algún dato salió de su última preboleta (para la nota).")
+
+
 class ColaboradorBreve(BaseModel):
     id: int
     nombre: str

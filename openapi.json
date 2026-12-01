@@ -901,6 +901,117 @@
         }
       }
     },
+    "/proveedores/{cuenta}/sugerencia": {
+      "get": {
+        "tags": [
+          "Catálogos"
+        ],
+        "summary": "Qué llenar en la captura al elegir el proveedor (unidad, fruta y caja)",
+        "description": "Para compradores y Admin, al **elegir** el proveedor (no mientras se escribe). No consulta Dataverse.\n- Unidad: `unidad_d365` si opera; si viene pero está sin implementar o en pausa, `null`. Si no viene (o\n  no es una unidad conocida), la de su última preboleta si opera.\n- Fruta y caja: las de su última preboleta, de cualquier comprador; la caja solo si sigue activa y\n  permitida para esa fruta. Sin preboletas anteriores: `null`.\n- Nunca se llenan cajas, kilos, precio, tipo de pago ni fecha, y no se devuelve el folio de la preboleta.",
+        "operationId": "sugerencia_proveedor_proveedores__cuenta__sugerencia_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cuenta",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 20,
+              "description": "Cuenta del proveedor (ej. MP2520).",
+              "title": "Cuenta"
+            },
+            "description": "Cuenta del proveedor (ej. MP2520)."
+          },
+          {
+            "name": "unidad_d365",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Sitio que trae D365 para el proveedor (`sitio` de GET /proveedores).",
+              "title": "Unidad D365"
+            },
+            "description": "Sitio que trae D365 para el proveedor (`sitio` de GET /proveedores)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SugerenciaProveedor"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, vencido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin el rol o el permiso necesario.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe o no es visible para tu rol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/frutas": {
       "get": {
         "tags": [
@@ -10292,6 +10403,88 @@
           "total"
         ],
         "title": "SinLeer"
+      },
+      "SugerenciaProveedor": {
+        "properties": {
+          "unidad_negocio_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unidad Negocio Id",
+            "description": "La de D365 (`unidad_d365`) si opera; si D365 no trae, la de su última preboleta si opera."
+          },
+          "unidad_origen": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "d365",
+                  "ultima_preboleta"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unidad Origen"
+          },
+          "producto_codigo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Producto Codigo",
+            "description": "Fruta de su última preboleta. El cliente la usa solo si está en su lista de /frutas."
+          },
+          "producto_nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Producto Nombre"
+          },
+          "tipo_caja_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tipo Caja Id",
+            "description": "Caja de su última preboleta, si sigue activa y permitida."
+          },
+          "de_ultima_preboleta": {
+            "type": "boolean",
+            "title": "De Ultima Preboleta",
+            "description": "Algún dato salió de su última preboleta (para la nota)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "unidad_negocio_id",
+          "unidad_origen",
+          "producto_codigo",
+          "producto_nombre",
+          "tipo_caja_id",
+          "de_ultima_preboleta"
+        ],
+        "title": "SugerenciaProveedor",
+        "description": "Datos para llenar (editables) la captura de una preboleta al elegir el proveedor. Nunca lleva el folio\nni otros datos de la preboleta de donde salen. `null` = no se llena ese campo."
       },
       "TicketWs": {
         "properties": {

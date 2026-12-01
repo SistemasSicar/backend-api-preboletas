@@ -551,3 +551,63 @@ def por_qr(con: Conexion, usuario: Usuario, token: str) -> int:
             f"El QR es de una preboleta de {nombre_unidad(con, fila['unidad_negocio_id'])}.", codigo="unidad_distinta"
         )
     return int(fila["id"])
+
+
+# ----------------------------------------------------------------------
+# Sugerencia al elegir el proveedor (captura)
+# ----------------------------------------------------------------------
+def sugerencia_proveedor(con: Conexion, usuario: Usuario, cuenta: str, unidad_d365: int | None) -> dict[str, Any]:
+    """
+    Qué llenar (editable) en la captura al elegir el proveedor: unidad, fruta y caja. Una sola consulta a la
+    base, sin ir a Dataverse: la unidad de D365 (`unidad_d365`) la manda el cliente, que ya la tiene del
+    resultado de la búsqueda de proveedores.
+
+    - Unidad: la de D365 si es una unidad conocida y opera; si opera no (sin implementar o en pausa), ninguna
+      (no se recurre a la última preboleta). Si D365 no trae unidad, la de su última preboleta si opera.
+    - Fruta y caja: las de su última preboleta (de cualquier comprador). La caja, solo si sigue activa y
+      permitida para esa fruta.
+    Nunca devuelve el folio ni otros datos de esa preboleta: el comprador puede no tener permiso de verla.
+    """
+    if not (usuario.es_comprador or usuario.es_admin):
+        raise AccesoDenegado("Solo compradores y Admin crean preboletas.")
+    fila = con.execute(
+        """
+        WITH ultima AS (
+            SELECT p.unidad_negocio_id, p.producto_codigo, p.producto_nombre, p.tipo_caja_id
+              FROM preboletas.preboletas p
+             WHERE p.proveedor_cuenta = %(cuenta)s
+             ORDER BY p.creado_at DESC, p.id DESC
+             LIMIT 1
+        )
+        SELECT d.id AS d365_id, ucd.inicio_operacion_at IS NOT NULL AS d365_opera,
+               ul.unidad_negocio_id AS ultima_unidad_id, ucu.inicio_operacion_at IS NOT NULL AS ultima_unidad_opera,
+               ul.producto_codigo, ul.producto_nombre, ul.tipo_caja_id,
+               COALESCE(tc.activo AND tcp.tipo_caja_id IS NOT NULL, false) AS caja_valida
+          FROM (SELECT 1) uno
+          LEFT JOIN core.unidades_negocio d ON d.id = %(d365)s
+          LEFT JOIN preboletas.unidades_config ucd ON ucd.unidad_negocio_id = d.id
+          LEFT JOIN ultima ul ON true
+          LEFT JOIN preboletas.unidades_config ucu ON ucu.unidad_negocio_id = ul.unidad_negocio_id
+          LEFT JOIN preboletas.tipos_caja tc ON tc.id = ul.tipo_caja_id
+          LEFT JOIN preboletas.tipos_caja_productos tcp
+                 ON tcp.tipo_caja_id = ul.tipo_caja_id AND tcp.producto_codigo = ul.producto_codigo
+        """,
+        {"cuenta": cuenta, "d365": unidad_d365},
+    ).fetchone()
+    assert fila is not None
+    unidad: int | None = None
+    origen: str | None = None
+    if fila["d365_id"] is not None:  # D365 trae una unidad conocida: manda ella, aunque esté en pausa
+        if fila["d365_opera"]:
+            unidad, origen = int(fila["d365_id"]), "d365"
+    elif fila["ultima_unidad_id"] is not None and fila["ultima_unidad_opera"]:
+        unidad, origen = int(fila["ultima_unidad_id"]), "ultima_preboleta"
+    caja = int(fila["tipo_caja_id"]) if fila["tipo_caja_id"] is not None and fila["caja_valida"] else None
+    return {
+        "unidad_negocio_id": unidad,
+        "unidad_origen": origen,
+        "producto_codigo": fila["producto_codigo"],
+        "producto_nombre": fila["producto_nombre"],
+        "tipo_caja_id": caja,
+        "de_ultima_preboleta": origen == "ultima_preboleta" or fila["producto_codigo"] is not None,
+    }

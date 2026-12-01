@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Path, Query, status
 
 from app.dependencias import ServiciosDep, UsuarioActual
 from app.errores import RESPUESTAS_COMUNES, AccesoDenegado
@@ -16,13 +16,14 @@ from app.esquemas.modelos import (
     NuevaCaja,
     Ok,
     ProveedorD365,
+    SugerenciaProveedor,
     TipoCaja,
     TipoMovimiento,
     TipoPago,
     Unidad,
 )
 from app.rutas.comun import en_transaccion, fruta_valida
-from app.servicios import colaboradores, configuracion
+from app.servicios import colaboradores, configuracion, preboletas
 from app.usuario import PERMISO_PRECIOS
 
 router = APIRouter(tags=["Catálogos"], responses=RESPUESTAS_COMUNES)
@@ -120,6 +121,33 @@ def proveedores(
         ProveedorD365(cuenta=p.cuenta, nombre=p.nombre, sitio=p.sitio)
         for p in servicios.dataverse.buscar_proveedores(buscar, limite)
     ]
+
+
+@router.get(
+    "/proveedores/{cuenta}/sugerencia",
+    response_model=SugerenciaProveedor,
+    summary="Qué llenar en la captura al elegir el proveedor (unidad, fruta y caja)",
+)
+def sugerencia_proveedor(
+    usuario: UsuarioActual,
+    servicios: ServiciosDep,
+    cuenta: str = Path(min_length=1, max_length=20, description="Cuenta del proveedor (ej. MP2520)."),
+    unidad_d365: int | None = Query(
+        default=None, ge=1, description="Sitio que trae D365 para el proveedor (`sitio` de GET /proveedores)."
+    ),
+) -> SugerenciaProveedor:
+    """
+    Para compradores y Admin, al **elegir** el proveedor (no mientras se escribe). No consulta Dataverse.
+    - Unidad: `unidad_d365` si opera; si viene pero está sin implementar o en pausa, `null`. Si no viene (o
+      no es una unidad conocida), la de su última preboleta si opera.
+    - Fruta y caja: las de su última preboleta, de cualquier comprador; la caja solo si sigue activa y
+      permitida para esa fruta. Sin preboletas anteriores: `null`.
+    - Nunca se llenan cajas, kilos, precio, tipo de pago ni fecha, y no se devuelve el folio de la preboleta.
+    """
+    with servicios.bd.transaccion() as con:
+        return SugerenciaProveedor.model_validate(
+            preboletas.sugerencia_proveedor(con, usuario, cuenta.strip(), unidad_d365)
+        )
 
 
 @router.get("/frutas", response_model=list[FrutaD365], summary="Buscar frutas admitidas (conjunto MP) en D365")
