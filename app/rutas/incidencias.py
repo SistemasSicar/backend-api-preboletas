@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query
 from app.dependencias import ServiciosDep, UsuarioActual
 from app.errores import RESPUESTAS_COMUNES, RespuestaError
 from app.esquemas.modelos import (
+    CandidataConciliacion,
     Descartar,
     DetalleConciliacion,
     IncidenciaCantidad,
@@ -88,11 +89,39 @@ def conciliaciones(usuario: UsuarioActual, servicios: ServiciosDep) -> ListaConc
     "/conciliaciones/{incidencia_id}",
     response_model=DetalleConciliacion,
     tags=["Conciliación"],
-    summary="Detalle de una boleta por conciliar, con preboletas y cargas candidatas",
+    summary="Detalle de una boleta por conciliar, con sugerencias de preboletas y cargas sin boleta",
 )
 def conciliacion_detalle(incidencia_id: int, usuario: UsuarioActual, servicios: ServiciosDep) -> DetalleConciliacion:
+    """
+    `preboletas` trae solo unas pocas sugerencias (hasta 5): la preboleta que esperaba el motor y las del mismo
+    proveedor de la boleta, abiertas primero. Las demás se buscan en `GET /conciliaciones/{id}/preboletas`.
+    `cargas_sin_boleta` son todas las de la unidad (también sirven para lo que se encuentre buscando).
+    """
     with servicios.bd.transaccion() as con:
         return DetalleConciliacion.model_validate(conciliacion.detalle(con, usuario, incidencia_id))
+
+
+@router.get(
+    "/conciliaciones/{incidencia_id}/preboletas",
+    response_model=list[CandidataConciliacion],
+    tags=["Conciliación"],
+    summary="Buscar preboletas para ligar la boleta (folio o proveedor, en la unidad de la boleta)",
+)
+def conciliacion_buscar(
+    incidencia_id: int,
+    usuario: UsuarioActual,
+    servicios: ServiciosDep,
+    buscar: str = Query(default="", max_length=100, description="Folio (PB-0123 o 123), nombre o cuenta."),
+    limite: int = Query(default=20, ge=1, le=50),
+) -> list[CandidataConciliacion]:
+    """
+    Solo preboletas de la unidad de la boleta. Los caracteres `%`, `_` y `\\` se buscan como texto.
+    404 si no ves la conciliación; lista vacía si no puedes resolverla ahora (ya resuelta o sin permiso) o si
+    no escribiste nada. Sus cargas sin boleta vienen en el detalle (`cargas_sin_boleta`).
+    """
+    with servicios.bd.transaccion() as con:
+        filas = conciliacion.buscar_preboletas(con, usuario, incidencia_id, buscar, limite)
+    return [CandidataConciliacion.model_validate(f) for f in filas]
 
 
 @router.post(

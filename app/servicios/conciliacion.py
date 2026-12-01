@@ -6,6 +6,7 @@ marca como no relacionadas (descartar, con comentario obligatorio).
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.bd import Conexion
@@ -99,25 +100,23 @@ def detalle(con: Conexion, usuario: Usuario, incidencia_id: int) -> dict[str, An
             "segunda_pesada_at",
         )
     }  # fmt: skip
-    puede_resolver = inc["estado"] == "pendiente" and usuario.puede_conciliar(inc["tipo"], inc["unidad_negocio_id"])
-    preboletas: list[Any] = []
+    puede_resolver = _puede_resolver(usuario, inc)
+    preboletas: list[dict[str, Any]] = []
     cargas: list[Any] = []
     # Candidatos solo para quien puede ligar la boleta ahora (S2): resuelta o sin permiso no hacen falta, y
     # listarían preboletas y cargas de otros compradores.
     if puede_resolver:
-        # Mismo proveedor primero, abiertas antes que cerradas, más recientes primero.
-        preboletas = con.execute(
-            """
-            SELECT id, proveedor_cuenta, proveedor_nombre, producto_nombre, fecha_llegada, estado,
-                   cajas_acumuladas, cajas_negociadas, cajas_minimas, cajas_maximas, cerrada_at IS NOT NULL AS cerrada,
-                   proveedor_cuenta IS NOT DISTINCT FROM %s AS mismo_proveedor
-              FROM preboletas.v_preboletas
-             WHERE unidad_negocio_id = %s
-             ORDER BY mismo_proveedor DESC, (cerrada_at IS NULL) DESC, fecha_llegada DESC, id DESC
-             LIMIT 50
-            """,
-            (b["proveedor_cuenta"], b["unidad_negocio_id"]),
-        ).fetchall()
+        # Pocas sugerencias: la preboleta que esperaba el motor y las del mismo proveedor de la boleta.
+        # Las demás se encuentran con la búsqueda (GET /conciliaciones/{id}/preboletas).
+        preboletas = _candidatas(
+            con,
+            b["unidad_negocio_id"],
+            b["proveedor_cuenta"],
+            "(proveedor_cuenta = %(proveedor)s OR id = %(sugerida)s)",
+            {"sugerida": inc["preboleta_id"]},
+            limite=SUGERENCIAS,
+            sugerida_primero=inc["preboleta_id"],
+        )
         cargas = con.execute(
             """
             SELECT r.id, r.preboleta_id, r.cajas_declaradas, r.ingreso_at, r.via,
@@ -143,9 +142,91 @@ def detalle(con: Conexion, usuario: Usuario, incidencia_id: int) -> dict[str, An
         },
         "boleta": boleta,
         "puede_resolver": puede_resolver,
-        "preboletas": [{**dict(p), "folio": folio(p["id"])} for p in preboletas],
+        "preboletas": preboletas,
         "cargas_sin_boleta": [dict(c) for c in cargas],
     }
+
+
+SUGERENCIAS = 5
+_FOLIO = re.compile(r"^(?:pb)?[\s-]*0*(\d{1,9})$", re.IGNORECASE)
+
+
+def _puede_resolver(usuario: Usuario, inc: dict[str, Any]) -> bool:
+    return inc["estado"] == "pendiente" and usuario.puede_conciliar(inc["tipo"], inc["unidad_negocio_id"])
+
+
+def patron_contiene(texto: str) -> str:
+    """Patrón ILIKE «contiene» con %, _ y \\ escapados: el texto del usuario se busca tal cual, sin comodines."""
+    escapado = texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escapado}%"
+
+
+def id_de_folio(texto: str) -> int | None:
+    """`PB-0123`, `pb 123`, `PB123` o `123` → 123. Otra cosa → None."""
+    m = _FOLIO.match(texto.strip())
+    return int(m.group(1)) if m and int(m.group(1)) > 0 else None
+
+
+def _candidatas(
+    con: Conexion,
+    unidad_negocio_id: int,
+    proveedor_cuenta: str | None,
+    condicion: str,
+    params: dict[str, Any],
+    *,
+    limite: int,
+    sugerida_primero: int | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Preboletas de la unidad de la boleta que cumplen `condicion`. Orden: la sugerida (si se pide), mismo
+    proveedor de la boleta, abiertas antes que cerradas y las más recientes primero.
+    """
+    filas = con.execute(
+        f"""
+        SELECT id, proveedor_cuenta, proveedor_nombre, producto_nombre, fecha_llegada, estado,
+               cajas_acumuladas, cajas_negociadas, cajas_minimas, cajas_maximas, cerrada_at IS NOT NULL AS cerrada,
+               proveedor_cuenta IS NOT DISTINCT FROM %(proveedor)s AS mismo_proveedor
+          FROM preboletas.v_preboletas
+         WHERE unidad_negocio_id = %(unidad)s AND {condicion}
+         ORDER BY id IS NOT DISTINCT FROM %(primero)s DESC, mismo_proveedor DESC, (cerrada_at IS NULL) DESC,
+                  fecha_llegada DESC, id DESC
+         LIMIT %(limite)s
+        """,
+        {
+            **params,
+            "unidad": unidad_negocio_id,
+            "proveedor": proveedor_cuenta,
+            "primero": sugerida_primero,
+            "limite": limite,
+        },
+    ).fetchall()
+    return [{**dict(p), "folio": folio(p["id"])} for p in filas]
+
+
+def buscar_preboletas(
+    con: Conexion, usuario: Usuario, incidencia_id: int, texto: str, limite: int
+) -> list[dict[str, Any]]:
+    """
+    Busca candidatas para ligar la boleta: por folio (PB-0123 o 123), nombre o cuenta del proveedor, solo en
+    la unidad de la boleta. Igual que el detalle (S2): quien no puede resolverla ahora no recibe nada.
+    """
+    inc = _cargar_incidencia(con, usuario, incidencia_id, bloquear=False)  # 404 si no la ve
+    texto = texto.strip()
+    if not texto or not _puede_resolver(usuario, inc):
+        return []
+    b = con.execute(
+        "SELECT unidad_negocio_id, proveedor_cuenta FROM core.boletas WHERE id = %s", (inc["boleta_id"],)
+    ).fetchone()
+    assert b is not None
+    return _candidatas(
+        con,
+        b["unidad_negocio_id"],
+        b["proveedor_cuenta"],
+        "(id = %(id_folio)s OR proveedor_nombre ILIKE %(patron)s ESCAPE '\\' "
+        "OR proveedor_cuenta ILIKE %(patron)s ESCAPE '\\')",
+        {"id_folio": id_de_folio(texto), "patron": patron_contiene(texto)},
+        limite=limite,
+    )
 
 
 def _validar_resolucion(op: Operacion, usuario: Usuario, inc: dict[str, Any]) -> None:

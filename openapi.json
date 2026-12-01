@@ -2898,7 +2898,8 @@
         "tags": [
           "Conciliación"
         ],
-        "summary": "Detalle de una boleta por conciliar, con preboletas y cargas candidatas",
+        "summary": "Detalle de una boleta por conciliar, con sugerencias de preboletas y cargas sin boleta",
+        "description": "`preboletas` trae solo unas pocas sugerencias (hasta 5): la preboleta que esperaba el motor y las del mismo\nproveedor de la boleta, abiertas primero. Las demás se buscan en `GET /conciliaciones/{id}/preboletas`.\n`cargas_sin_boleta` son todas las de la unidad (también sirven para lo que se encuentre buscando).",
         "operationId": "conciliacion_detalle_conciliaciones__incidencia_id__get",
         "security": [
           {
@@ -2923,6 +2924,123 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DetalleConciliacion"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, vencido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin el rol o el permiso necesario.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe o no es visible para tu rol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/conciliaciones/{incidencia_id}/preboletas": {
+      "get": {
+        "tags": [
+          "Conciliación"
+        ],
+        "summary": "Buscar preboletas para ligar la boleta (folio o proveedor, en la unidad de la boleta)",
+        "description": "Solo preboletas de la unidad de la boleta. Los caracteres `%`, `_` y `\\` se buscan como texto.\n404 si no ves la conciliación; lista vacía si no puedes resolverla ahora (ya resuelta o sin permiso) o si\nno escribiste nada. Sus cargas sin boleta vienen en el detalle (`cargas_sin_boleta`).",
+        "operationId": "conciliacion_buscar_conciliaciones__incidencia_id__preboletas_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "incidencia_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Incidencia Id"
+            }
+          },
+          {
+            "name": "buscar",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "Folio (PB-0123 o 123), nombre o cuenta.",
+              "default": "",
+              "title": "Buscar"
+            },
+            "description": "Folio (PB-0123 o 123), nombre o cuenta."
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limite"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CandidataConciliacion"
+                  },
+                  "title": "Response Conciliacion Buscar Conciliaciones  Incidencia Id  Preboletas Get"
                 }
               }
             }
