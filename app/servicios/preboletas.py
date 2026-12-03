@@ -795,14 +795,15 @@ def por_qr(con: Conexion, usuario: Usuario, token: str) -> int:
 # ----------------------------------------------------------------------
 def sugerencia_proveedor(con: Conexion, usuario: Usuario, cuenta: str, unidad_d365: int | None) -> dict[str, Any]:
     """
-    Qué llenar (editable) en la captura al elegir el proveedor: unidad, fruta y caja. Una sola consulta a la
-    base, sin ir a Dataverse: la unidad de D365 (`unidad_d365`) la manda el cliente, que ya la tiene del
-    resultado de la búsqueda de proveedores.
+    Qué llenar (editable) en la captura al elegir el proveedor: unidad, fruta, caja y tipo de negociación.
+    Una sola consulta a la base, sin ir a Dataverse: la unidad de D365 (`unidad_d365`) la manda el cliente,
+    que ya la tiene del resultado de la búsqueda de proveedores.
 
     - Unidad: la de D365 si es una unidad conocida y opera; si opera no (sin implementar o en pausa), ninguna
       (no se recurre a la última preboleta). Si D365 no trae unidad, la de su última preboleta si opera.
-    - Fruta y caja: las de su última preboleta (de cualquier comprador). La caja, solo si sigue activa y
-      permitida para esa fruta.
+    - Fruta, caja y tipo de negociación (kilos o cajas): los de su última preboleta (de cualquier comprador).
+      La caja, solo si sigue activa, permitida para esa fruta y permitida en la unidad sugerida; sin unidad
+      sugerida, no se sugiere caja. La cantidad nunca se llena.
     Nunca devuelve el folio ni otros datos de esa preboleta: el comprador puede no tener permiso de verla.
     """
     if not (usuario.es_comprador or usuario.es_admin):
@@ -810,7 +811,7 @@ def sugerencia_proveedor(con: Conexion, usuario: Usuario, cuenta: str, unidad_d3
     fila = con.execute(
         """
         WITH ultima AS (
-            SELECT p.unidad_negocio_id, p.producto_codigo, p.producto_nombre, p.tipo_caja_id
+            SELECT p.unidad_negocio_id, p.producto_codigo, p.producto_nombre, p.tipo_caja_id, p.tipo_negociacion
               FROM preboletas.preboletas p
              WHERE p.proveedor_cuenta = %(cuenta)s
              ORDER BY p.creado_at DESC, p.id DESC
@@ -818,8 +819,13 @@ def sugerencia_proveedor(con: Conexion, usuario: Usuario, cuenta: str, unidad_d3
         )
         SELECT d.id AS d365_id, ucd.inicio_operacion_at IS NOT NULL AS d365_opera,
                ul.unidad_negocio_id AS ultima_unidad_id, ucu.inicio_operacion_at IS NOT NULL AS ultima_unidad_opera,
-               ul.producto_codigo, ul.producto_nombre, ul.tipo_caja_id,
-               COALESCE(tc.activo AND tcp.tipo_caja_id IS NOT NULL, false) AS caja_valida
+               ul.producto_codigo, ul.producto_nombre, ul.tipo_caja_id, ul.tipo_negociacion,
+               COALESCE(tc.activo AND tcp.tipo_caja_id IS NOT NULL, false) AS caja_valida,
+               EXISTS (SELECT 1 FROM preboletas.tipos_caja_unidades x
+                        WHERE x.tipo_caja_id = ul.tipo_caja_id AND x.unidad_negocio_id = d.id) AS caja_en_d365,
+               EXISTS (SELECT 1 FROM preboletas.tipos_caja_unidades x
+                        WHERE x.tipo_caja_id = ul.tipo_caja_id
+                          AND x.unidad_negocio_id = ul.unidad_negocio_id) AS caja_en_ultima
           FROM (SELECT 1) uno
           LEFT JOIN core.unidades_negocio d ON d.id = %(d365)s
           LEFT JOIN preboletas.unidades_config ucd ON ucd.unidad_negocio_id = d.id
@@ -839,12 +845,14 @@ def sugerencia_proveedor(con: Conexion, usuario: Usuario, cuenta: str, unidad_d3
             unidad, origen = int(fila["d365_id"]), "d365"
     elif fila["ultima_unidad_id"] is not None and fila["ultima_unidad_opera"]:
         unidad, origen = int(fila["ultima_unidad_id"]), "ultima_preboleta"
-    caja = int(fila["tipo_caja_id"]) if fila["tipo_caja_id"] is not None and fila["caja_valida"] else None
+    en_unidad = {"d365": fila["caja_en_d365"], "ultima_preboleta": fila["caja_en_ultima"]}.get(origen or "", False)
+    caja = int(fila["tipo_caja_id"]) if fila["tipo_caja_id"] is not None and fila["caja_valida"] and en_unidad else None
     return {
         "unidad_negocio_id": unidad,
         "unidad_origen": origen,
         "producto_codigo": fila["producto_codigo"],
         "producto_nombre": fila["producto_nombre"],
         "tipo_caja_id": caja,
+        "tipo_negociacion": fila["tipo_negociacion"],
         "de_ultima_preboleta": origen == "ultima_preboleta" or fila["producto_codigo"] is not None,
     }

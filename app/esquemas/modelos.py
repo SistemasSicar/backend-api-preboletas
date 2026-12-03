@@ -142,7 +142,13 @@ class SugerenciaProveedor(BaseModel):
         description="Fruta de su última preboleta. El cliente la usa solo si está en su lista de /frutas."
     )
     producto_nombre: str | None
-    tipo_caja_id: int | None = Field(description="Caja de su última preboleta, si sigue activa y permitida.")
+    tipo_caja_id: int | None = Field(
+        description="Caja de su última preboleta, si sigue activa, permitida para la fruta y permitida en la unidad "
+        "sugerida (sin unidad sugerida, null)."
+    )
+    tipo_negociacion: Literal["kilos", "cajas"] | None = Field(
+        description="Kilos o cajas, como su última preboleta. La cantidad nunca se llena."
+    )
     de_ultima_preboleta: bool = Field(description="Algún dato salió de su última preboleta (para la nota).")
 
 

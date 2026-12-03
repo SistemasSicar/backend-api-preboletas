@@ -166,7 +166,7 @@ def proveedores(
 @router.get(
     "/proveedores/{cuenta}/sugerencia",
     response_model=SugerenciaProveedor,
-    summary="Qué llenar en la captura al elegir el proveedor (unidad, fruta y caja)",
+    summary="Qué llenar en la captura al elegir el proveedor (unidad, fruta, caja y tipo de negociación)",
 )
 def sugerencia_proveedor(
     usuario: UsuarioActual,
@@ -180,9 +180,10 @@ def sugerencia_proveedor(
     Para compradores y Admin, al **elegir** el proveedor (no mientras se escribe). No consulta Dataverse.
     - Unidad: `unidad_d365` si opera; si viene pero está sin implementar o en pausa, `null`. Si no viene (o
       no es una unidad conocida), la de su última preboleta si opera.
-    - Fruta y caja: las de su última preboleta, de cualquier comprador; la caja solo si sigue activa y
-      permitida para esa fruta. Sin preboletas anteriores: `null`.
-    - Nunca se llenan cajas, kilos, precio, tipo de pago ni fecha, y no se devuelve el folio de la preboleta.
+    - Fruta, caja y tipo de negociación: los de su última preboleta, de cualquier comprador. La caja solo si
+      sigue activa, permitida para esa fruta y permitida en la unidad sugerida (sin unidad sugerida, `null`).
+      Sin preboletas anteriores: `null`.
+    - Nunca se llena la cantidad (cajas o kilos), el precio, el tipo de pago ni la fecha, y no se devuelve el folio.
     """
     with servicios.bd.transaccion() as con:
         return SugerenciaProveedor.model_validate(
