@@ -389,6 +389,7 @@ class Acciones(BaseModel):
     cerrar_a_mano: bool
     cambiar_comprador: bool
     operar_bascula: bool
+    editar: bool = Field(description="Su comprador o un Admin, y la preboleta pendiente (sin cargas ni camión).")
 
 
 class DetallePreboleta(BaseModel):
@@ -399,6 +400,23 @@ class DetallePreboleta(BaseModel):
     movimientos: list[Movimiento]
     bascula: EstadoBasculaPreboleta
     acciones: Acciones
+
+
+class EdicionPreboleta(BaseModel):
+    """Todo opcional: lo que no se manda no cambia."""
+
+    tipo_negociacion: Literal["kilos", "cajas"] | None = Field(
+        default=None, description="Si cambia, también hay que mandar `cantidad`."
+    )
+    cantidad: Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)] | None = Field(
+        default=None, description="Kilos o cajas, según tipo_negociacion (el nuevo o el actual)."
+    )
+    tipo_caja_id: int | None = Field(
+        default=None, description="Activa y permitida para la fruta. En kilos, las cajas se recalculan."
+    )
+    fecha_llegada: date | None = Field(
+        default=None, description="Comprador: hoy o después; Admin: también fechas pasadas (400 fecha_pasada)."
+    )
 
 
 class CambioMultiples(BaseModel):

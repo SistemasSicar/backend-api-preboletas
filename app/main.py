@@ -66,7 +66,8 @@ TIPOS_MOVIMIENTO_USADOS = frozenset(
         "precio_boleta", "tolerancia_global", "unidad_preboleta", "tipo_caja", "multiples_cargas",
         "comprador_preboleta", "propuesta_precio", "propuesta_autorizada", "propuesta_rechazada",
         "propuesta_cancelada", "permiso_colaborador", "entrada_cancelada", "recepcion_cancelada_d365",
-        "cajas_corregidas", "implementacion_unidad",
+        "cajas_corregidas", "implementacion_unidad", "tipo_negociacion", "cantidad_preboleta", "caja_preboleta",
+        "fecha_preboleta",
     }
 )  # fmt: skip
 

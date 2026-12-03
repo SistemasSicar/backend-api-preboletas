@@ -18,6 +18,7 @@ from app.esquemas.modelos import (
     CorreccionCajas,
     Creado,
     DetallePreboleta,
+    EdicionPreboleta,
     ListaPreboletas,
     Motivo,
     NuevaEntrada,
@@ -117,6 +118,40 @@ def detalle(preboleta_id: int, usuario: UsuarioActual, servicios: ServiciosDep) 
     """Datos, cargas, incidencias, propuestas, últimos movimientos, estado de la báscula y acciones permitidas."""
     with servicios.bd.transaccion() as con:
         return DetallePreboleta.model_validate(preboletas.detalle(con, servicios.cfg, usuario, preboleta_id))
+
+
+@router.patch(
+    "/preboletas/{preboleta_id}",
+    response_model=Ok,
+    summary="Editar una preboleta pendiente (su comprador o un Admin)",
+    responses={
+        400: {
+            "model": RespuestaError,
+            "description": "validacion, caja_no_permitida o fecha_pasada (solo un Admin usa fechas pasadas).",
+        },
+        403: {"model": RespuestaError, "description": "No es su comprador ni Admin (el basculista nunca edita)."},
+        409: {
+            "model": RespuestaError,
+            "description": "No está pendiente: preboleta_con_cargas, preboleta_en_bascula o preboleta_cerrada.",
+        },
+    },
+)
+def editar(preboleta_id: int, datos: EdicionPreboleta, usuario: UsuarioActual, servicios: ServiciosDep) -> Ok:
+    """
+    Cambia cantidad y tipo de negociación (kilos o cajas), caja y fecha de llegada; todo opcional.
+    Solo con la preboleta **pendiente**: sin cargas activas (las canceladas no cuentan) y sin camión en báscula.
+    Mínimo y máximo se recalculan con la tolerancia de la propia preboleta. Si la preboleta sigue el precio
+    del día, al cambiar la fecha toma el del nuevo día (o queda sin precio); con precio propio lo conserva.
+    Deja un movimiento por cada campo que cambió, con el valor anterior y el nuevo.
+    """
+    edicion = preboletas.DatosEdicion(
+        tipo_negociacion=datos.tipo_negociacion,
+        cantidad=datos.cantidad,
+        tipo_caja_id=datos.tipo_caja_id,
+        fecha_llegada=datos.fecha_llegada,
+    )
+    en_transaccion(servicios, usuario, lambda op: preboletas.editar(op, usuario, preboleta_id, edicion))
+    return Ok()
 
 
 @router.patch("/preboletas/{preboleta_id}/multiples-cargas", response_model=Ok, responses=_409)
