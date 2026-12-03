@@ -315,7 +315,8 @@
         "tags": [
           "Catálogos"
         ],
-        "summary": "Tipos de caja (y frutas permitidas)",
+        "summary": "Tipos de caja (y frutas y unidades permitidas)",
+        "description": "Una caja se ofrece y se acepta al crear o editar solo si está activa, permitida para la fruta y\npermitida en la unidad. Con `producto_codigo` y `unidad_negocio_id` llegan solo esas.",
         "operationId": "tipos_caja_tipos_caja_get",
         "security": [
           {
@@ -340,6 +341,25 @@
               "title": "Producto Codigo"
             },
             "description": "Solo las cajas permitidas para esta fruta."
+          },
+          {
+            "name": "unidad_negocio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Solo las cajas permitidas en esta unidad.",
+              "title": "Unidad Negocio Id"
+            },
+            "description": "Solo las cajas permitidas en esta unidad."
           },
           {
             "name": "incluir_inactivas",
@@ -425,7 +445,7 @@
         "tags": [
           "Catálogos"
         ],
-        "summary": "Nueva caja (Admin)",
+        "summary": "Nueva caja (Admin); nace permitida en todas las unidades",
         "operationId": "crear_caja_tipos_caja_post",
         "security": [
           {
@@ -793,6 +813,184 @@
         }
       }
     },
+    "/tipos-caja/{caja_id}/unidades/{unidad_id}": {
+      "put": {
+        "tags": [
+          "Catálogos"
+        ],
+        "summary": "Permitir la caja en una unidad (Admin)",
+        "description": "Si ya estaba permitida, responde `Ok` sin cambios. Deja un movimiento `tipo_caja` con la unidad.",
+        "operationId": "permitir_unidad_tipos_caja__caja_id__unidades__unidad_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "caja_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Caja Id"
+            }
+          },
+          {
+            "name": "unidad_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Unidad Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, vencido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin el rol o el permiso necesario.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La caja o la unidad no existe."
+          },
+          "503": {
+            "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Catálogos"
+        ],
+        "summary": "Ya no permitir la caja en una unidad (Admin)",
+        "description": "Siempre se puede: las preboletas ya creadas conservan su caja. Deja de ofrecerse y aceptarse al crear\no al cambiar la caja de una preboleta de esa unidad. Deja un movimiento `tipo_caja` con la unidad.",
+        "operationId": "quitar_unidad_tipos_caja__caja_id__unidades__unidad_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "caja_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Caja Id"
+            }
+          },
+          {
+            "name": "unidad_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Unidad Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, vencido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin el rol o el permiso necesario.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "La caja no existe o no estaba permitida en esa unidad."
+          },
+          "503": {
+            "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/proveedores": {
       "get": {
         "tags": [
@@ -906,8 +1104,8 @@
         "tags": [
           "Catálogos"
         ],
-        "summary": "Qué llenar en la captura al elegir el proveedor (unidad, fruta y caja)",
-        "description": "Para compradores y Admin, al **elegir** el proveedor (no mientras se escribe). No consulta Dataverse.\n- Unidad: `unidad_d365` si opera; si viene pero está sin implementar o en pausa, `null`. Si no viene (o\n  no es una unidad conocida), la de su última preboleta si opera.\n- Fruta y caja: las de su última preboleta, de cualquier comprador; la caja solo si sigue activa y\n  permitida para esa fruta. Sin preboletas anteriores: `null`.\n- Nunca se llenan cajas, kilos, precio, tipo de pago ni fecha, y no se devuelve el folio de la preboleta.",
+        "summary": "Qué llenar en la captura al elegir el proveedor (unidad, fruta, caja y tipo de negociación)",
+        "description": "Para compradores y Admin, al **elegir** el proveedor (no mientras se escribe). No consulta Dataverse.\n- Unidad: `unidad_d365` si opera; si viene pero está sin implementar o en pausa, `null`. Si no viene (o\n  no es una unidad conocida), la de su última preboleta si opera.\n- Fruta, caja y tipo de negociación: los de su última preboleta, de cualquier comprador. La caja solo si\n  sigue activa, permitida para esa fruta y permitida en la unidad sugerida (sin unidad sugerida, `null`).\n  Sin preboletas anteriores: `null`.\n- Nunca se llena la cantidad (cajas o kilos), el precio, el tipo de pago ni la fecha, y no se devuelve el folio.",
         "operationId": "sugerencia_proveedor_proveedores__cuenta__sugerencia_get",
         "security": [
           {
@@ -10653,7 +10851,23 @@
               }
             ],
             "title": "Tipo Caja Id",
-            "description": "Caja de su última preboleta, si sigue activa y permitida."
+            "description": "Caja de su última preboleta, si sigue activa, permitida para la fruta y permitida en la unidad sugerida (sin unidad sugerida, null)."
+          },
+          "tipo_negociacion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "kilos",
+                  "cajas"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tipo Negociacion",
+            "description": "Kilos o cajas, como su última preboleta. La cantidad nunca se llena."
           },
           "de_ultima_preboleta": {
             "type": "boolean",
@@ -10668,6 +10882,7 @@
           "producto_codigo",
           "producto_nombre",
           "tipo_caja_id",
+          "tipo_negociacion",
           "de_ultima_preboleta"
         ],
         "title": "SugerenciaProveedor",
@@ -10721,6 +10936,14 @@
             "type": "array",
             "title": "Frutas",
             "description": "Frutas con las que se permite esta caja."
+          },
+          "unidades": {
+            "items": {
+              "$ref": "#/components/schemas/UnidadCaja"
+            },
+            "type": "array",
+            "title": "Unidades",
+            "description": "Unidades donde se permite esta caja."
           }
         },
         "type": "object",
@@ -10730,7 +10953,8 @@
           "kg_por_caja",
           "activo",
           "orden",
-          "frutas"
+          "frutas",
+          "unidades"
         ],
         "title": "TipoCaja"
       },
@@ -10827,6 +11051,24 @@
           "opera"
         ],
         "title": "Unidad"
+      },
+      "UnidadCaja": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "nombre": {
+            "type": "string",
+            "title": "Nombre"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "nombre"
+        ],
+        "title": "UnidadCaja"
       },
       "ValidationError": {
         "properties": {
