@@ -105,7 +105,8 @@ Sin `PRUEBAS_BD_ADMIN_URL`, solo corren las pruebas que no usan la base.
 1. En el panel, o con Swagger y un token del registro "Preboletas", prepara una unidad:
    - Admin: fecha de implementación (`PUT /unidades/{id}/implementacion`).
    - Admin: tolerancia del limón (`PUT /unidades/{id}/tolerancias/01`).
-   - Admin: una caja permitida para el limón (`POST /tipos-caja` y `PUT /tipos-caja/{id}/frutas/01`).
+   - Admin: una caja permitida para el limón (`POST /tipos-caja` y `PUT /tipos-caja/{id}/frutas/01`). Una caja nueva
+     nace permitida en todas las unidades (`DELETE /tipos-caja/{id}/unidades/{unidad}` para quitar una).
 2. Como Comprador, crea la preboleta (`POST /preboletas`).
 3. Como Basculista, indica el peso (`POST /preboletas/{id}/recepciones`). La báscula queda OCUPADA.
 4. Manda la boleta como lo haría Power Automate: `POST /boletas` de **CoreAPI** con la llave `LLAVE_POWERAUTOMATE`.
@@ -181,6 +182,37 @@ tests/               pytest contra PostgreSQL temporal
   de aviso (título) y el folio (cuerpo), ej. "Nueva propuesta de precio" / `PB-0123`. Nunca precios, proveedor,
   cajas, kilos ni observaciones. El `data` lleva solo los ids para abrir la pantalla (`preboleta_id`,
   `incidencia_id`, `propuesta_id`). La campana (`GET /notificaciones`) y el correo conservan el texto completo.
+- **Cajas permitidas** (migración 0007 de DB Core, tabla `preboletas.tipos_caja_unidades`): una caja se ofrece y se
+  acepta solo si está activa, permitida para la fruta y permitida en la unidad; si no, 400 `caja_no_permitida`.
+  - `GET /tipos-caja?producto_codigo=&unidad_negocio_id=` filtra por las dos; cada caja trae `frutas` y `unidades`.
+  - Admin: `PUT` / `DELETE /tipos-caja/{id}/unidades/{unidad_id}`. Quitar una unidad siempre se puede: ninguna
+    preboleta apunta a esa tabla y las ya creadas conservan su caja. Cada cambio deja un movimiento `tipo_caja` con la
+    unidad afectada. Una caja nueva nace permitida en todas las unidades (como dejó la 0007 a las que ya existían).
+  - Se revisa al crear y, al editar, solo si cambia la caja (contra la unidad de la preboleta).
+- **Sugerencia al elegir el proveedor** (`GET /proveedores/{cuenta}/sugerencia`): unidad, fruta, caja y tipo de
+  negociación (kilos o cajas) de su última preboleta. La caja, solo si sigue activa, permitida para la fruta y
+  permitida en la unidad sugerida (sin unidad sugerida, no se sugiere caja). La cantidad nunca se llena.
+- **Fecha de llegada** (al crear y al editar): el Comprador usa hoy o una fecha futura (hora de México); una fecha
+  anterior responde 400 `fecha_pasada`. El Admin puede usar cualquier fecha, también pasadas (por ejemplo, para crear
+  tarde una preboleta y conciliar una boleta que quedó sin preboleta). Vacía al crear = hoy.
+- **Editar preboleta** (`PATCH /preboletas/{id}`, cuerpo `{tipo_negociacion?, cantidad?, tipo_caja_id?, fecha_llegada?}`,
+  todo opcional; lo que no se manda no cambia):
+  - **Quién:** el comprador dueño o un Admin. Otro comprador no la ve (404); el basculista, aunque la vea, nunca edita (403).
+  - **Cuándo:** solo con la preboleta `pendiente`: sin cargas activas (las canceladas no cuentan, igual que en
+    `v_preboletas`) y sin camión en báscula. Si no, 409 `preboleta_con_cargas`, `preboleta_en_bascula` o
+    `preboleta_cerrada`. Toma la báscula de la unidad antes que la preboleta (orden de candados), así no entra un
+    camión mientras se revisa.
+  - **Qué:** cantidad y tipo de negociación (si cambia el tipo, hay que mandar la cantidad; conversión kilos ↔ cajas
+    igual que al crear), caja (activa y permitida para la fruta y la unidad de la preboleta, `caja_no_permitida`, solo si cambia; en kilos las cajas se recalculan
+    con los kg de la nueva caja) y fecha de llegada (regla de arriba). Mínimo y máximo los recalcula la base con la
+    tolerancia **de la propia preboleta**, no con la global actual.
+  - **Precio:** no se copia. `v_preboletas` toma precio y tipo de pago del día de la fecha de llegada para lo que la
+    preboleta no tenga propio: si sigue el precio del día, con la nueva fecha toma el de ese día (o queda sin precio y
+    lo toma cuando se capture); con precio propio lo conserva. Una propuesta pendiente sigue pendiente.
+  - **Bitácora:** un movimiento por campo que cambió, con antes y después en la descripción y en `datos`:
+    `tipo_negociacion`, `cantidad_preboleta`, `caja_preboleta`, `fecha_preboleta`, y `precio_preboleta` si el cambio
+    de fecha movió el precio o el tipo de pago vigentes. Sin cambios reales: 200 sin movimientos.
+  - El detalle trae `acciones.editar` (dueño o Admin, y `pendiente`) y al guardar sale `preboleta.actualizada`.
 - **Bitácora:** cada acción deja un `movimiento`, con quién la hizo o "Sistema". Los avisos de tiempo real salen con `pg_notify` en la misma transacción, así nunca se avisa algo que se revirtió.
 - **Orden de candados:** siempre báscula → carga → preboleta. Así ni el motor ni las peticiones se bloquean entre sí.
 - **Correcciones al prototipo** (acordadas en el plan):

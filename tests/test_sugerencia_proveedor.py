@@ -1,4 +1,7 @@
-"""Nueva preboleta: unidad, fruta y caja sugeridas al elegir el proveedor (GET /proveedores/{cuenta}/sugerencia)."""
+"""
+Nueva preboleta: unidad, fruta, caja y tipo de negociación sugeridos al elegir el proveedor
+(GET /proveedores/{cuenta}/sugerencia).
+"""
 
 from __future__ import annotations
 
@@ -12,6 +15,7 @@ CAMPOS = {
     "producto_codigo",
     "producto_nombre",
     "tipo_caja_id",
+    "tipo_negociacion",
     "de_ultima_preboleta",
 }
 
@@ -43,6 +47,7 @@ def test_con_unidad_en_d365_que_opera(esc: Escenario) -> None:
         "producto_codigo": LIMON,
         "producto_nombre": "LIMON MEXICANO",
         "tipo_caja_id": esc.caja_id,
+        "tipo_negociacion": "cajas",
         "de_ultima_preboleta": True,
     }
 
@@ -60,7 +65,8 @@ def test_unidad_de_d365_sin_implementar_o_en_pausa_no_se_llena(esc: Escenario) -
     esc.crear_preboleta(proveedor_cuenta="MP3000")  # su última preboleta es de Yucatán, que opera
     s = _sugerencia(esc, "MP3000", unidad_d365=TEC)  # Tecomán no está implementada
     assert (s["unidad_negocio_id"], s["unidad_origen"]) == (None, None)  # no se recurre a la última (decisión a)
-    assert s["producto_codigo"] == LIMON and s["tipo_caja_id"] == esc.caja_id
+    assert s["producto_codigo"] == LIMON and s["tipo_negociacion"] == "cajas"
+    assert s["tipo_caja_id"] is None  # sin unidad sugerida no se sugiere caja (se permite por unidad)
     _pausar(esc, YUC)
     assert _sugerencia(esc, "MP3000", unidad_d365=YUC)["unidad_negocio_id"] is None
 
@@ -71,6 +77,7 @@ def test_unidad_de_la_ultima_preboleta_en_pausa_no_se_llena(esc: Escenario) -> N
     s = _sugerencia(esc, "MP3000")
     assert (s["unidad_negocio_id"], s["unidad_origen"]) == (None, None)
     assert s["producto_codigo"] == LIMON and s["de_ultima_preboleta"]
+    assert s["tipo_caja_id"] is None
 
 
 def test_caja_inactiva_no_se_llena(esc: Escenario) -> None:
@@ -81,6 +88,26 @@ def test_caja_inactiva_no_se_llena(esc: Escenario) -> None:
     assert s["producto_codigo"] == LIMON and s["unidad_negocio_id"] == YUC  # lo demás sí
 
 
+def test_tipo_de_negociacion_de_su_ultima_preboleta(esc: Escenario) -> None:
+    esc.crear_preboleta(proveedor_cuenta="MP3000")  # en cajas
+    esc.crear_preboleta(proveedor_cuenta="MP3000", tipo_negociacion="kilos", cantidad=1800)  # la más reciente
+    s = _sugerencia(esc, "MP3000")
+    assert s["tipo_negociacion"] == "kilos"
+    assert set(s) == CAMPOS  # la cantidad nunca se sugiere
+
+
+def test_caja_no_permitida_en_la_unidad_sugerida_no_se_llena(esc: Escenario) -> None:
+    esc.crear_preboleta(proveedor_cuenta="MP3000")  # Yucatán, caja estándar (permitida en todas)
+    esc.e.implementar(TEC, esc.admin["id"])
+    esc.e.con.execute(
+        "DELETE FROM preboletas.tipos_caja_unidades WHERE tipo_caja_id = %s AND unidad_negocio_id = %s",
+        (esc.caja_id, TEC),
+    )
+    s = _sugerencia(esc, "MP3000", unidad_d365=TEC)  # D365 sugiere Tecomán, donde la caja no se permite
+    assert (s["unidad_negocio_id"], s["producto_codigo"], s["tipo_caja_id"]) == (TEC, LIMON, None)
+    assert _sugerencia(esc, "MP3000")["tipo_caja_id"] == esc.caja_id  # en Yucatán (su última) sí
+
+
 def test_proveedor_sin_preboletas_no_llena_nada(esc: Escenario) -> None:
     esc.crear_preboleta()  # de otro proveedor (MP2520)
     assert _sugerencia(esc, "MP3000") == {
@@ -89,6 +116,7 @@ def test_proveedor_sin_preboletas_no_llena_nada(esc: Escenario) -> None:
         "producto_codigo": None,
         "producto_nombre": None,
         "tipo_caja_id": None,
+        "tipo_negociacion": None,
         "de_ultima_preboleta": False,
     }
     # Si D365 trae una unidad que opera, esa sí (no viene de ninguna preboleta).

@@ -17,8 +17,18 @@ from app.bd import Conexion
 from app.config import CLAVE_APP, Configuracion
 from app.errores import AccesoDenegado, Conflicto, NoEncontrado, SolicitudInvalida
 from app.integraciones.dataverse import Fruta, Proveedor
-from app.servicios import cantidad, propuestas
-from app.servicios.comun import Operacion, cargar_preboleta, folio, nombre_colaborador, nombre_unidad
+from app.servicios import cantidad, propuestas, recepciones
+from app.servicios.comun import (
+    Operacion,
+    cargar_preboleta,
+    folio,
+    hoy,
+    kilos,
+    nombre_colaborador,
+    nombre_tipo_pago,
+    nombre_unidad,
+    precio_txt,
+)
 from app.usuario import PERMISO_AUTORIZAR, ROL_ADMIN, ROL_COMPRADOR, Usuario
 
 
@@ -287,6 +297,7 @@ def detalle(con: Conexion, cfg: Configuracion, usuario: Usuario, preboleta_id: i
             "cerrar_a_mano": dueno and abierta,
             "cambiar_comprador": usuario.es_admin,
             "operar_bascula": usuario.puede_operar_bascula(pb["unidad_negocio_id"]),
+            "editar": dueno and pb["estado"] == "pendiente",
         },
     }
 
@@ -365,28 +376,64 @@ def calcular_cajas(tipo_negociacion: str, cantidad: Decimal, kg_por_caja: Decima
     return int(cantidad)
 
 
+def cajas_validas(tipo_negociacion: str, cantidad: Decimal, kg_por_caja: Decimal) -> int:
+    """Valida la cantidad (mayor a 0; entera si son cajas) y devuelve las cajas negociadas o equivalentes."""
+    if cantidad <= 0:
+        raise SolicitudInvalida("Captura una cantidad mayor a 0.")
+    if tipo_negociacion == "cajas" and cantidad != cantidad.to_integral_value():
+        raise SolicitudInvalida("Las cajas se capturan en número entero.")
+    cajas = calcular_cajas(tipo_negociacion, cantidad, kg_por_caja)
+    if cajas <= 0:
+        raise SolicitudInvalida("La cantidad no alcanza ni una caja.")
+    return cajas
+
+
+def caja_permitida(
+    con: Conexion, tipo_caja_id: int, producto_codigo: str, producto_nombre: str, unidad_negocio_id: int
+) -> dict[str, Any]:
+    """
+    La caja debe existir, estar activa y estar permitida para la fruta (tipos_caja_productos) y para la
+    unidad (tipos_caja_unidades). Se revisa al crear y, al editar, solo si cambia la caja: las preboletas
+    ya creadas conservan su caja aunque después se quite la fruta o la unidad.
+    """
+    caja = con.execute(
+        """
+        SELECT tc.id, tc.nombre, tc.kg_por_caja, tc.activo,
+               EXISTS (SELECT 1 FROM preboletas.tipos_caja_productos x
+                        WHERE x.tipo_caja_id = tc.id AND x.producto_codigo = %(fruta)s) AS para_fruta,
+               EXISTS (SELECT 1 FROM preboletas.tipos_caja_unidades x
+                        WHERE x.tipo_caja_id = tc.id AND x.unidad_negocio_id = %(unidad)s) AS para_unidad,
+               (SELECT nombre FROM core.unidades_negocio WHERE id = %(unidad)s) AS unidad
+          FROM preboletas.tipos_caja tc
+         WHERE tc.id = %(caja)s
+        """,
+        {"fruta": producto_codigo, "unidad": unidad_negocio_id, "caja": tipo_caja_id},
+    ).fetchone()
+    if caja is None or not caja["activo"]:
+        raise SolicitudInvalida("Elige una caja activa.")
+    nombre = str(caja["nombre"]).lower()
+    if not caja["para_fruta"]:
+        raise SolicitudInvalida(f"La {nombre} no está permitida para {producto_nombre}.", codigo="caja_no_permitida")
+    if not caja["para_unidad"]:
+        raise SolicitudInvalida(f"La {nombre} no está permitida en {caja['unidad']}.", codigo="caja_no_permitida")
+    return dict(caja)
+
+
+def validar_fecha_llegada(con: Conexion, usuario: Usuario, fecha: date | None) -> None:
+    """Comprador: hoy o después (hora de México). Admin: cualquier fecha, también pasadas. Vacía = hoy."""
+    if fecha is not None and not usuario.es_admin and fecha < hoy(con):
+        raise SolicitudInvalida("Solo un Admin puede usar una fecha pasada.", codigo="fecha_pasada")
+
+
 def crear(op: Operacion, usuario: Usuario, d: DatosNueva, proveedor: Proveedor, fruta: Fruta) -> tuple[int, int | None]:
     """Devuelve (id de la preboleta, id de la propuesta de precio si se creó)."""
     con = op.con
     if not (usuario.es_comprador or usuario.es_admin):
         raise AccesoDenegado("Solo compradores y Admin crean preboletas.")
+    validar_fecha_llegada(con, usuario, d.fecha_llegada)
     if con.execute("SELECT 1 FROM core.unidades_negocio WHERE id = %s", (d.unidad_negocio_id,)).fetchone() is None:
         raise SolicitudInvalida("Elige la unidad.")
-    caja = con.execute(
-        """
-        SELECT tc.id, tc.nombre, tc.kg_por_caja, tc.activo, tcp.producto_codigo IS NOT NULL AS permitida
-          FROM preboletas.tipos_caja tc
-          LEFT JOIN preboletas.tipos_caja_productos tcp ON tcp.tipo_caja_id = tc.id AND tcp.producto_codigo = %s
-         WHERE tc.id = %s
-        """,
-        (fruta.codigo, d.tipo_caja_id),
-    ).fetchone()
-    if caja is None or not caja["activo"]:
-        raise SolicitudInvalida("Elige una caja activa.")
-    if not caja["permitida"]:
-        raise SolicitudInvalida(
-            f"La {str(caja['nombre']).lower()} no está permitida para {fruta.nombre}.", codigo="caja_no_permitida"
-        )
+    caja = caja_permitida(con, d.tipo_caja_id, fruta.codigo, fruta.nombre, d.unidad_negocio_id)
     tol = con.execute(
         "SELECT tolerancia_pct FROM preboletas.tolerancias WHERE unidad_negocio_id = %s AND producto_codigo = %s",
         (d.unidad_negocio_id, fruta.codigo),
@@ -397,13 +444,7 @@ def crear(op: Operacion, usuario: Usuario, d: DatosNueva, proveedor: Proveedor, 
             "Pídela al Admin.",
             codigo="sin_tolerancia",
         )
-    if d.cantidad <= 0:
-        raise SolicitudInvalida("Captura una cantidad mayor a 0.")
-    if d.tipo_negociacion == "cajas" and d.cantidad != d.cantidad.to_integral_value():
-        raise SolicitudInvalida("Las cajas se capturan en número entero.")
-    cajas = calcular_cajas(d.tipo_negociacion, d.cantidad, caja["kg_por_caja"])
-    if cajas <= 0:
-        raise SolicitudInvalida("La cantidad no alcanza ni una caja.")
+    cajas = cajas_validas(d.tipo_negociacion, d.cantidad, caja["kg_por_caja"])
 
     comprador = usuario.colaborador_id
     if d.comprador_id is not None and d.comprador_id != usuario.colaborador_id:
@@ -469,6 +510,202 @@ def crear(op: Operacion, usuario: Usuario, d: DatosNueva, proveedor: Proveedor, 
     cantidad.evento_preboleta(op, pb, estado="pendiente")
     prop = propuestas.precio_al_crear(op, usuario, pb, d.precio_kg, d.tipo_pago_id, d.motivo)
     return int(pb["id"]), prop
+
+
+# ----------------------------------------------------------------------
+# Editar (solo pendiente: sin cargas activas y sin camión en báscula)
+# ----------------------------------------------------------------------
+@dataclass(frozen=True)
+class DatosEdicion:
+    """Todo opcional: vacío = no cambia."""
+
+    tipo_negociacion: str | None = None  # kilos | cajas
+    cantidad: Decimal | None = None
+    tipo_caja_id: int | None = None
+    fecha_llegada: date | None = None
+
+    @property
+    def vacia(self) -> bool:
+        return (
+            self.tipo_negociacion is None
+            and self.cantidad is None
+            and self.tipo_caja_id is None
+            and (self.fecha_llegada is None)
+        )
+
+
+# Estado de v_preboletas → (código 409, mensaje). Solo "pendiente" se puede editar.
+_NO_EDITABLE = {
+    "en_bascula": ("preboleta_en_bascula", "La preboleta tiene un camión en báscula: ya no se puede editar."),
+    "en_proceso": ("preboleta_con_cargas", "La preboleta ya tiene cargas: ya no se puede editar."),
+    "terminado": ("preboleta_cerrada", "La preboleta está cerrada: ya no se puede editar."),
+    "terminado_con_incidencias": ("preboleta_cerrada", "La preboleta está cerrada: ya no se puede editar."),
+}
+
+
+def _cantidad_txt(tipo_negociacion: str, kg: Decimal | None, cajas: int) -> str:
+    return kilos(kg) if tipo_negociacion == "kilos" else f"{cajas:,} cajas"
+
+
+def _kg(valor: Decimal) -> str:
+    """18.00 → 18; 18.50 → 18.5."""
+    return f"{Decimal(valor).normalize():f}"
+
+
+def _precio_txt(con: Conexion, precio: Decimal | None, tipo: int | None) -> str:
+    if precio is None and tipo is None:
+        return "sin precio"
+    return f"{nombre_tipo_pago(con, tipo)} {precio_txt(con, precio, tipo)}"
+
+
+def _vigente(con: Conexion, preboleta_id: int) -> dict[str, Any]:
+    fila = con.execute(
+        "SELECT estado, precio_kg_efectivo, tipo_pago_id_efectivo FROM preboletas.v_preboletas WHERE id = %s",
+        (preboleta_id,),
+    ).fetchone()
+    assert fila is not None
+    return dict(fila)
+
+
+def editar(op: Operacion, usuario: Usuario, preboleta_id: int, d: DatosEdicion) -> None:
+    """
+    Cambia cantidad y tipo de negociación, caja y fecha de llegada de una preboleta PENDIENTE.
+    Mínimo y máximo los recalcula la base con la tolerancia de la propia preboleta. El precio no se
+    copia: v_preboletas lo toma del día de la fecha de llegada si la preboleta no tiene precio propio,
+    así que al cambiar la fecha solo se registra el movimiento si cambió el precio o el tipo vigentes.
+    """
+    con = op.con
+    actual = cargar_visible(con, usuario, preboleta_id)
+    if not usuario.es_dueno(actual["comprador_id"]):
+        raise AccesoDenegado("Solo su comprador o un Admin editan la preboleta.", codigo="sin_permiso")
+    if d.vacia:
+        raise SolicitudInvalida("Indica qué quieres cambiar.")
+    # Orden de candados en todo el sistema: báscula → carga → preboleta. Con la báscula tomada no
+    # puede entrar un camión de esta preboleta mientras se revisa su estado.
+    recepciones.bloquear_slot(con, actual["unidad_negocio_id"])
+    pb = cargar_preboleta(con, preboleta_id, bloquear=True)
+    antes = _vigente(con, preboleta_id)
+    if antes["estado"] in _NO_EDITABLE:
+        codigo, mensaje = _NO_EDITABLE[antes["estado"]]
+        raise Conflicto(mensaje, codigo=codigo)
+
+    tipo_neg = d.tipo_negociacion or str(pb["tipo_negociacion"])
+    if tipo_neg != pb["tipo_negociacion"] and d.cantidad is None:
+        raise SolicitudInvalida("Al cambiar entre kilos y cajas, captura también la cantidad.")
+    caja_id, kg_por_caja, caja_nombre = int(pb["tipo_caja_id"]), Decimal(pb["kg_por_caja"]), None
+    if d.tipo_caja_id is not None and d.tipo_caja_id != caja_id:
+        caja = caja_permitida(
+            con, d.tipo_caja_id, pb["producto_codigo"], pb["producto_nombre"], int(pb["unidad_negocio_id"])
+        )
+        caja_id, kg_por_caja, caja_nombre = int(caja["id"]), Decimal(caja["kg_por_caja"]), str(caja["nombre"])
+    if d.cantidad is not None:
+        valor = d.cantidad
+    elif tipo_neg == "kilos":
+        valor = Decimal(pb["kg_negociados"])
+    else:
+        valor = Decimal(pb["cajas_negociadas"])
+    cajas = cajas_validas(tipo_neg, valor, kg_por_caja)
+    kg = valor if tipo_neg == "kilos" else None
+    fecha: date = d.fecha_llegada or pb["fecha_llegada"]
+    if fecha != pb["fecha_llegada"]:
+        validar_fecha_llegada(con, usuario, fecha)
+
+    cambia_tipo = tipo_neg != pb["tipo_negociacion"]
+    if tipo_neg == "kilos":
+        cambia_cantidad = cambia_tipo or kg != pb["kg_negociados"]
+    else:
+        cambia_cantidad = cambia_tipo or cajas != pb["cajas_negociadas"]
+    cambia_caja = caja_id != pb["tipo_caja_id"]
+    cambia_fecha = fecha != pb["fecha_llegada"]
+    if not (cambia_cantidad or cambia_caja or cambia_fecha):
+        return
+
+    fila = con.execute(
+        """
+        UPDATE preboletas.preboletas
+           SET tipo_negociacion = %s, kg_negociados = %s, cajas_negociadas = %s,
+               tipo_caja_id = %s, kg_por_caja = %s, fecha_llegada = %s
+         WHERE id = %s
+        RETURNING *
+        """,
+        (tipo_neg, kg, cajas, caja_id, kg_por_caja, fecha, pb["id"]),
+    ).fetchone()
+    assert fila is not None
+    nueva = dict(fila)
+    despues = _vigente(con, preboleta_id)
+
+    f = folio(pb["id"])
+    u = int(pb["unidad_negocio_id"])
+    rango = ""
+    if nueva["cajas_negociadas"] != pb["cajas_negociadas"] or nueva["cajas_minimas"] != pb["cajas_minimas"]:
+        rango = (
+            f"; cajas {pb['cajas_negociadas']:,} ({pb['cajas_minimas']:,}–{pb['cajas_maximas']:,}) → "
+            f"{nueva['cajas_negociadas']:,} ({nueva['cajas_minimas']:,}–{nueva['cajas_maximas']:,})"
+        )
+
+    def foto(p: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "tipo_negociacion": p["tipo_negociacion"],
+            "kg_negociados": p["kg_negociados"],
+            "cajas_negociadas": p["cajas_negociadas"],
+            "cajas_minimas": p["cajas_minimas"],
+            "cajas_maximas": p["cajas_maximas"],
+        }
+
+    if cambia_tipo:
+        op.mov(
+            "tipo_negociacion",
+            u,
+            f"{f}: negociación en {pb['tipo_negociacion']} → en {tipo_neg}",
+            preboleta_id=pb["id"],
+            datos={"antes": pb["tipo_negociacion"], "despues": tipo_neg},
+        )
+    if cambia_cantidad:
+        op.mov(
+            "cantidad_preboleta",
+            u,
+            f"{f}: cantidad {_cantidad_txt(pb['tipo_negociacion'], pb['kg_negociados'], pb['cajas_negociadas'])} → "
+            f"{_cantidad_txt(tipo_neg, kg, cajas)}{rango}",
+            preboleta_id=pb["id"],
+            datos={"antes": foto(pb), "despues": foto(nueva)},
+        )
+    if cambia_caja:
+        previa = con.execute("SELECT nombre FROM preboletas.tipos_caja WHERE id = %s", (pb["tipo_caja_id"],)).fetchone()
+        previa_nombre = str(previa["nombre"]) if previa else f"#{pb['tipo_caja_id']}"
+        op.mov(
+            "caja_preboleta",
+            u,
+            f"{f}: caja {previa_nombre} ({_kg(pb['kg_por_caja'])} kg) → {caja_nombre} ({_kg(kg_por_caja)} kg){rango}",
+            preboleta_id=pb["id"],
+            datos={
+                "antes": {"tipo_caja_id": pb["tipo_caja_id"], "kg_por_caja": pb["kg_por_caja"], **foto(pb)},
+                "despues": {"tipo_caja_id": caja_id, "kg_por_caja": kg_por_caja, **foto(nueva)},
+            },
+        )
+    if cambia_fecha:
+        op.mov(
+            "fecha_preboleta",
+            u,
+            f"{f}: fecha de llegada {pb['fecha_llegada'].isoformat()} → {fecha.isoformat()}",
+            preboleta_id=pb["id"],
+            datos={"antes": pb["fecha_llegada"], "despues": fecha},
+        )
+        p0, t0 = antes["precio_kg_efectivo"], antes["tipo_pago_id_efectivo"]
+        p1, t1 = despues["precio_kg_efectivo"], despues["tipo_pago_id_efectivo"]
+        if (p0, t0) != (p1, t1):
+            pendiente = " (tomará el precio del día cuando se capture)" if p1 is None and t1 is None else ""
+            op.mov(
+                "precio_preboleta",
+                u,
+                f"{f}: precio vigente {_precio_txt(con, p0, t0)} → {_precio_txt(con, p1, t1)} "
+                f"por el cambio de fecha{pendiente}",
+                preboleta_id=pb["id"],
+                datos={
+                    "antes": {"precio_kg": p0, "tipo_pago_id": t0},
+                    "despues": {"precio_kg": p1, "tipo_pago_id": t1},
+                },
+            )
+    cantidad.evento_preboleta(op, nueva)
 
 
 def cambiar_multiples(op: Operacion, usuario: Usuario, preboleta_id: int, activar: bool) -> None:
@@ -558,14 +795,15 @@ def por_qr(con: Conexion, usuario: Usuario, token: str) -> int:
 # ----------------------------------------------------------------------
 def sugerencia_proveedor(con: Conexion, usuario: Usuario, cuenta: str, unidad_d365: int | None) -> dict[str, Any]:
     """
-    Qué llenar (editable) en la captura al elegir el proveedor: unidad, fruta y caja. Una sola consulta a la
-    base, sin ir a Dataverse: la unidad de D365 (`unidad_d365`) la manda el cliente, que ya la tiene del
-    resultado de la búsqueda de proveedores.
+    Qué llenar (editable) en la captura al elegir el proveedor: unidad, fruta, caja y tipo de negociación.
+    Una sola consulta a la base, sin ir a Dataverse: la unidad de D365 (`unidad_d365`) la manda el cliente,
+    que ya la tiene del resultado de la búsqueda de proveedores.
 
     - Unidad: la de D365 si es una unidad conocida y opera; si opera no (sin implementar o en pausa), ninguna
       (no se recurre a la última preboleta). Si D365 no trae unidad, la de su última preboleta si opera.
-    - Fruta y caja: las de su última preboleta (de cualquier comprador). La caja, solo si sigue activa y
-      permitida para esa fruta.
+    - Fruta, caja y tipo de negociación (kilos o cajas): los de su última preboleta (de cualquier comprador).
+      La caja, solo si sigue activa, permitida para esa fruta y permitida en la unidad sugerida; sin unidad
+      sugerida, no se sugiere caja. La cantidad nunca se llena.
     Nunca devuelve el folio ni otros datos de esa preboleta: el comprador puede no tener permiso de verla.
     """
     if not (usuario.es_comprador or usuario.es_admin):
@@ -573,7 +811,7 @@ def sugerencia_proveedor(con: Conexion, usuario: Usuario, cuenta: str, unidad_d3
     fila = con.execute(
         """
         WITH ultima AS (
-            SELECT p.unidad_negocio_id, p.producto_codigo, p.producto_nombre, p.tipo_caja_id
+            SELECT p.unidad_negocio_id, p.producto_codigo, p.producto_nombre, p.tipo_caja_id, p.tipo_negociacion
               FROM preboletas.preboletas p
              WHERE p.proveedor_cuenta = %(cuenta)s
              ORDER BY p.creado_at DESC, p.id DESC
@@ -581,8 +819,13 @@ def sugerencia_proveedor(con: Conexion, usuario: Usuario, cuenta: str, unidad_d3
         )
         SELECT d.id AS d365_id, ucd.inicio_operacion_at IS NOT NULL AS d365_opera,
                ul.unidad_negocio_id AS ultima_unidad_id, ucu.inicio_operacion_at IS NOT NULL AS ultima_unidad_opera,
-               ul.producto_codigo, ul.producto_nombre, ul.tipo_caja_id,
-               COALESCE(tc.activo AND tcp.tipo_caja_id IS NOT NULL, false) AS caja_valida
+               ul.producto_codigo, ul.producto_nombre, ul.tipo_caja_id, ul.tipo_negociacion,
+               COALESCE(tc.activo AND tcp.tipo_caja_id IS NOT NULL, false) AS caja_valida,
+               EXISTS (SELECT 1 FROM preboletas.tipos_caja_unidades x
+                        WHERE x.tipo_caja_id = ul.tipo_caja_id AND x.unidad_negocio_id = d.id) AS caja_en_d365,
+               EXISTS (SELECT 1 FROM preboletas.tipos_caja_unidades x
+                        WHERE x.tipo_caja_id = ul.tipo_caja_id
+                          AND x.unidad_negocio_id = ul.unidad_negocio_id) AS caja_en_ultima
           FROM (SELECT 1) uno
           LEFT JOIN core.unidades_negocio d ON d.id = %(d365)s
           LEFT JOIN preboletas.unidades_config ucd ON ucd.unidad_negocio_id = d.id
@@ -602,12 +845,14 @@ def sugerencia_proveedor(con: Conexion, usuario: Usuario, cuenta: str, unidad_d3
             unidad, origen = int(fila["d365_id"]), "d365"
     elif fila["ultima_unidad_id"] is not None and fila["ultima_unidad_opera"]:
         unidad, origen = int(fila["ultima_unidad_id"]), "ultima_preboleta"
-    caja = int(fila["tipo_caja_id"]) if fila["tipo_caja_id"] is not None and fila["caja_valida"] else None
+    en_unidad = {"d365": fila["caja_en_d365"], "ultima_preboleta": fila["caja_en_ultima"]}.get(origen or "", False)
+    caja = int(fila["tipo_caja_id"]) if fila["tipo_caja_id"] is not None and fila["caja_valida"] and en_unidad else None
     return {
         "unidad_negocio_id": unidad,
         "unidad_origen": origen,
         "producto_codigo": fila["producto_codigo"],
         "producto_nombre": fila["producto_nombre"],
         "tipo_caja_id": caja,
+        "tipo_negociacion": fila["tipo_negociacion"],
         "de_ultima_preboleta": origen == "ultima_preboleta" or fila["producto_codigo"] is not None,
     }
