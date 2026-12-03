@@ -388,23 +388,34 @@ def cajas_validas(tipo_negociacion: str, cantidad: Decimal, kg_por_caja: Decimal
     return cajas
 
 
-def caja_para_fruta(con: Conexion, tipo_caja_id: int, producto_codigo: str, producto_nombre: str) -> dict[str, Any]:
-    """La caja debe existir, estar activa y estar permitida para la fruta (tipos_caja_productos)."""
+def caja_permitida(
+    con: Conexion, tipo_caja_id: int, producto_codigo: str, producto_nombre: str, unidad_negocio_id: int
+) -> dict[str, Any]:
+    """
+    La caja debe existir, estar activa y estar permitida para la fruta (tipos_caja_productos) y para la
+    unidad (tipos_caja_unidades). Se revisa al crear y, al editar, solo si cambia la caja: las preboletas
+    ya creadas conservan su caja aunque después se quite la fruta o la unidad.
+    """
     caja = con.execute(
         """
-        SELECT tc.id, tc.nombre, tc.kg_por_caja, tc.activo, tcp.producto_codigo IS NOT NULL AS permitida
+        SELECT tc.id, tc.nombre, tc.kg_por_caja, tc.activo,
+               EXISTS (SELECT 1 FROM preboletas.tipos_caja_productos x
+                        WHERE x.tipo_caja_id = tc.id AND x.producto_codigo = %(fruta)s) AS para_fruta,
+               EXISTS (SELECT 1 FROM preboletas.tipos_caja_unidades x
+                        WHERE x.tipo_caja_id = tc.id AND x.unidad_negocio_id = %(unidad)s) AS para_unidad,
+               (SELECT nombre FROM core.unidades_negocio WHERE id = %(unidad)s) AS unidad
           FROM preboletas.tipos_caja tc
-          LEFT JOIN preboletas.tipos_caja_productos tcp ON tcp.tipo_caja_id = tc.id AND tcp.producto_codigo = %s
-         WHERE tc.id = %s
+         WHERE tc.id = %(caja)s
         """,
-        (producto_codigo, tipo_caja_id),
+        {"fruta": producto_codigo, "unidad": unidad_negocio_id, "caja": tipo_caja_id},
     ).fetchone()
     if caja is None or not caja["activo"]:
         raise SolicitudInvalida("Elige una caja activa.")
-    if not caja["permitida"]:
-        raise SolicitudInvalida(
-            f"La {str(caja['nombre']).lower()} no está permitida para {producto_nombre}.", codigo="caja_no_permitida"
-        )
+    nombre = str(caja["nombre"]).lower()
+    if not caja["para_fruta"]:
+        raise SolicitudInvalida(f"La {nombre} no está permitida para {producto_nombre}.", codigo="caja_no_permitida")
+    if not caja["para_unidad"]:
+        raise SolicitudInvalida(f"La {nombre} no está permitida en {caja['unidad']}.", codigo="caja_no_permitida")
     return dict(caja)
 
 
@@ -422,7 +433,7 @@ def crear(op: Operacion, usuario: Usuario, d: DatosNueva, proveedor: Proveedor, 
     validar_fecha_llegada(con, usuario, d.fecha_llegada)
     if con.execute("SELECT 1 FROM core.unidades_negocio WHERE id = %s", (d.unidad_negocio_id,)).fetchone() is None:
         raise SolicitudInvalida("Elige la unidad.")
-    caja = caja_para_fruta(con, d.tipo_caja_id, fruta.codigo, fruta.nombre)
+    caja = caja_permitida(con, d.tipo_caja_id, fruta.codigo, fruta.nombre, d.unidad_negocio_id)
     tol = con.execute(
         "SELECT tolerancia_pct FROM preboletas.tolerancias WHERE unidad_negocio_id = %s AND producto_codigo = %s",
         (d.unidad_negocio_id, fruta.codigo),
@@ -583,7 +594,9 @@ def editar(op: Operacion, usuario: Usuario, preboleta_id: int, d: DatosEdicion) 
         raise SolicitudInvalida("Al cambiar entre kilos y cajas, captura también la cantidad.")
     caja_id, kg_por_caja, caja_nombre = int(pb["tipo_caja_id"]), Decimal(pb["kg_por_caja"]), None
     if d.tipo_caja_id is not None and d.tipo_caja_id != caja_id:
-        caja = caja_para_fruta(con, d.tipo_caja_id, pb["producto_codigo"], pb["producto_nombre"])
+        caja = caja_permitida(
+            con, d.tipo_caja_id, pb["producto_codigo"], pb["producto_nombre"], int(pb["unidad_negocio_id"])
+        )
         caja_id, kg_por_caja, caja_nombre = int(caja["id"]), Decimal(caja["kg_por_caja"]), str(caja["nombre"])
     if d.cantidad is not None:
         valor = d.cantidad

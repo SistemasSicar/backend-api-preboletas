@@ -85,6 +85,11 @@ class FrutaCaja(BaseModel):
     nombre: str
 
 
+class UnidadCaja(BaseModel):
+    id: int
+    nombre: str
+
+
 class TipoCaja(BaseModel):
     id: int
     nombre: str
@@ -92,6 +97,7 @@ class TipoCaja(BaseModel):
     activo: bool
     orden: int
     frutas: list[FrutaCaja] = Field(description="Frutas con las que se permite esta caja.")
+    unidades: list[UnidadCaja] = Field(description="Unidades donde se permite esta caja.")
 
 
 class NuevaCaja(BaseModel):

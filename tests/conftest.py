@@ -292,7 +292,8 @@ def con(bd_prueba: BaseDePrueba) -> Iterator[psycopg.Connection[Any]]:
 _TABLAS = (
     "preboletas.movimientos, preboletas.notificaciones, preboletas.propuestas_precio, preboletas.incidencias, "
     "preboletas.slots_bascula, preboletas.recepciones, preboletas.preboletas, preboletas.precios_diarios, "
-    "preboletas.tolerancias, preboletas.tipos_caja_productos, preboletas.tipos_caja, preboletas.unidades_config, "
+    "preboletas.tolerancias, preboletas.tipos_caja_productos, preboletas.tipos_caja_unidades, preboletas.tipos_caja, "
+    "preboletas.unidades_config, "
     "preboletas.permisos_colaborador, preboletas.canales_colaborador, preboletas.dispositivos_push, "
     "core.boletas_versiones, core.boletas, core.colaborador_acceso, core.colaboradores"
 )
@@ -381,7 +382,14 @@ class Entorno:
         )
 
     # -------------------------- configuración --------------------------
-    def caja(self, nombre: str = "Caja estándar", kg: str = "18", frutas: tuple[str, ...] = (LIMON,)) -> int:
+    def caja(
+        self,
+        nombre: str = "Caja estándar",
+        kg: str = "18",
+        frutas: tuple[str, ...] = (LIMON,),
+        unidades: tuple[int, ...] | None = None,
+    ) -> int:
+        """`unidades=None`: permitida en todas (como deja la migración 0007 a las cajas que ya existían)."""
         fila = self.con.execute(
             "INSERT INTO preboletas.tipos_caja (nombre, kg_por_caja) VALUES (%s, %s) RETURNING id",
             (nombre, Decimal(kg)),
@@ -392,6 +400,17 @@ class Entorno:
                 "INSERT INTO preboletas.tipos_caja_productos (tipo_caja_id, producto_codigo, producto_nombre) "
                 "VALUES (%s, %s, %s)",
                 (fila["id"], f, self.dataverse.frutas[f].nombre),
+            )
+        if unidades is None:
+            self.con.execute(
+                "INSERT INTO preboletas.tipos_caja_unidades (tipo_caja_id, unidad_negocio_id) "
+                "SELECT %s, id FROM core.unidades_negocio",
+                (fila["id"],),
+            )
+        for u in unidades or ():
+            self.con.execute(
+                "INSERT INTO preboletas.tipos_caja_unidades (tipo_caja_id, unidad_negocio_id) VALUES (%s, %s)",
+                (fila["id"], u),
             )
         return int(fila["id"])
 

@@ -52,21 +52,34 @@ def tipos_movimiento(_: UsuarioActual, servicios: ServiciosDep) -> list[TipoMovi
     return [TipoMovimiento.model_validate(f) for f in filas]
 
 
-@router.get("/tipos-caja", response_model=list[TipoCaja], summary="Tipos de caja (y frutas permitidas)")
+@router.get("/tipos-caja", response_model=list[TipoCaja], summary="Tipos de caja (y frutas y unidades permitidas)")
 def tipos_caja(
     usuario: UsuarioActual,
     servicios: ServiciosDep,
     producto_codigo: str | None = Query(default=None, description="Solo las cajas permitidas para esta fruta."),
+    unidad_negocio_id: int | None = Query(default=None, ge=1, description="Solo las cajas permitidas en esta unidad."),
     incluir_inactivas: bool = Query(default=False, description="Solo Admin: también las desactivadas."),
 ) -> list[TipoCaja]:
+    """
+    Una caja se ofrece y se acepta al crear o editar solo si está activa, permitida para la fruta y
+    permitida en la unidad. Con `producto_codigo` y `unidad_negocio_id` llegan solo esas.
+    """
     with servicios.bd.transaccion() as con:
         filas = configuracion.tipos_caja(
-            con, producto_codigo=producto_codigo, incluir_inactivos=incluir_inactivas and usuario.es_admin
+            con,
+            producto_codigo=producto_codigo,
+            incluir_inactivos=incluir_inactivas and usuario.es_admin,
+            unidad_negocio_id=unidad_negocio_id,
         )
     return [TipoCaja.model_validate(f) for f in filas]
 
 
-@router.post("/tipos-caja", response_model=Creado, status_code=status.HTTP_201_CREATED, summary="Nueva caja (Admin)")
+@router.post(
+    "/tipos-caja",
+    response_model=Creado,
+    status_code=status.HTTP_201_CREATED,
+    summary="Nueva caja (Admin); nace permitida en todas las unidades",
+)
 def crear_caja(datos: NuevaCaja, usuario: UsuarioActual, servicios: ServiciosDep) -> Creado:
     caja_id = en_transaccion(
         servicios,
@@ -97,6 +110,33 @@ def permitir_fruta(caja_id: int, producto_codigo: str, usuario: UsuarioActual, s
 @router.delete("/tipos-caja/{caja_id}/frutas/{producto_codigo}", response_model=Ok, summary="Ya no permitir la caja")
 def quitar_fruta(caja_id: int, producto_codigo: str, usuario: UsuarioActual, servicios: ServiciosDep) -> Ok:
     en_transaccion(servicios, usuario, lambda op: configuracion.quitar_fruta(op, usuario, caja_id, producto_codigo))
+    return Ok()
+
+
+@router.put(
+    "/tipos-caja/{caja_id}/unidades/{unidad_id}",
+    response_model=Ok,
+    summary="Permitir la caja en una unidad (Admin)",
+    responses={404: {"description": "La caja o la unidad no existe."}},
+)
+def permitir_unidad(caja_id: int, unidad_id: int, usuario: UsuarioActual, servicios: ServiciosDep) -> Ok:
+    """Si ya estaba permitida, responde `Ok` sin cambios. Deja un movimiento `tipo_caja` con la unidad."""
+    en_transaccion(servicios, usuario, lambda op: configuracion.permitir_unidad(op, usuario, caja_id, unidad_id))
+    return Ok()
+
+
+@router.delete(
+    "/tipos-caja/{caja_id}/unidades/{unidad_id}",
+    response_model=Ok,
+    summary="Ya no permitir la caja en una unidad (Admin)",
+    responses={404: {"description": "La caja no existe o no estaba permitida en esa unidad."}},
+)
+def quitar_unidad(caja_id: int, unidad_id: int, usuario: UsuarioActual, servicios: ServiciosDep) -> Ok:
+    """
+    Siempre se puede: las preboletas ya creadas conservan su caja. Deja de ofrecerse y aceptarse al crear
+    o al cambiar la caja de una preboleta de esa unidad. Deja un movimiento `tipo_caja` con la unidad.
+    """
+    en_transaccion(servicios, usuario, lambda op: configuracion.quitar_unidad(op, usuario, caja_id, unidad_id))
     return Ok()
 
 

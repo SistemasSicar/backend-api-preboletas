@@ -324,7 +324,10 @@ def guardar_implementacion(op: Operacion, usuario: Usuario, unidad_negocio_id: i
 # ----------------------------------------------------------------------
 # Tipos de caja y cajas permitidas por fruta (solo Admin)
 # ----------------------------------------------------------------------
-def tipos_caja(con: Conexion, *, producto_codigo: str | None, incluir_inactivos: bool) -> list[dict[str, Any]]:
+def tipos_caja(
+    con: Conexion, *, producto_codigo: str | None, incluir_inactivos: bool, unidad_negocio_id: int | None = None
+) -> list[dict[str, Any]]:
+    """Cajas con sus frutas y unidades permitidas; con fruta o unidad, solo las permitidas para ellas."""
     condiciones = ["true" if incluir_inactivos else "tc.activo"]
     params: list[Any] = []
     if producto_codigo:
@@ -333,16 +336,24 @@ def tipos_caja(con: Conexion, *, producto_codigo: str | None, incluir_inactivos:
             "AND x.producto_codigo = %s)"
         )
         params.append(producto_codigo)
+    if unidad_negocio_id is not None:
+        condiciones.append(
+            "EXISTS (SELECT 1 FROM preboletas.tipos_caja_unidades x WHERE x.tipo_caja_id = tc.id "
+            "AND x.unidad_negocio_id = %s)"
+        )
+        params.append(unidad_negocio_id)
     filas = con.execute(
         f"""
         SELECT tc.id, tc.nombre, tc.kg_por_caja, tc.activo, tc.orden,
-               COALESCE(json_agg(json_build_object('codigo', tcp.producto_codigo, 'nombre', tcp.producto_nombre)
-                                 ORDER BY tcp.producto_nombre) FILTER (WHERE tcp.producto_codigo IS NOT NULL),
-                        '[]') AS frutas
+               COALESCE((SELECT json_agg(json_build_object('codigo', tcp.producto_codigo, 'nombre', tcp.producto_nombre)
+                                         ORDER BY tcp.producto_nombre)
+                           FROM preboletas.tipos_caja_productos tcp WHERE tcp.tipo_caja_id = tc.id), '[]') AS frutas,
+               COALESCE((SELECT json_agg(json_build_object('id', u.id, 'nombre', u.nombre) ORDER BY u.nombre)
+                           FROM preboletas.tipos_caja_unidades tcu
+                           JOIN core.unidades_negocio u ON u.id = tcu.unidad_negocio_id
+                          WHERE tcu.tipo_caja_id = tc.id), '[]') AS unidades
           FROM preboletas.tipos_caja tc
-          LEFT JOIN preboletas.tipos_caja_productos tcp ON tcp.tipo_caja_id = tc.id
          WHERE {" AND ".join(condiciones)}
-         GROUP BY tc.id
          ORDER BY tc.orden, tc.nombre
         """,
         params,
@@ -365,6 +376,12 @@ def crear_caja(op: Operacion, usuario: Usuario, nombre: str, kg_por_caja: Decima
     except psycopg.errors.UniqueViolation as exc:
         raise Conflicto("Ya existe una caja con ese nombre.", codigo="caja_duplicada") from exc
     assert fila is not None
+    # Nace permitida en todas las unidades (como al arrancar la 0007); el Admin quita las que no apliquen.
+    op.con.execute(
+        "INSERT INTO preboletas.tipos_caja_unidades (tipo_caja_id, unidad_negocio_id) "
+        "SELECT %s, id FROM core.unidades_negocio",
+        (fila["id"],),
+    )
     op.mov("tipo_caja", usuario.unidad_negocio_id, f"Caja nueva: {nombre.strip()} ({kg_por_caja:g} kg)")
     return int(fila["id"])
 
@@ -425,6 +442,46 @@ def quitar_fruta(op: Operacion, usuario: Usuario, caja_id: int, producto_codigo:
             codigo="caja_en_uso",
         ) from exc
     op.mov("tipo_caja", usuario.unidad_negocio_id, f"{fila['nombre']} ya no se permite para {fila['producto_nombre']}")
+
+
+def _caja_y_unidad(op: Operacion, caja_id: int, unidad_id: int) -> tuple[str, str]:
+    fila = op.con.execute(
+        "SELECT (SELECT nombre FROM preboletas.tipos_caja WHERE id = %s) AS caja, "
+        "(SELECT nombre FROM core.unidades_negocio WHERE id = %s) AS unidad",
+        (caja_id, unidad_id),
+    ).fetchone()
+    assert fila is not None
+    if fila["caja"] is None:
+        raise NoEncontrado("La caja no existe.")
+    if fila["unidad"] is None:
+        raise NoEncontrado("La unidad no existe.")
+    return str(fila["caja"]), str(fila["unidad"])
+
+
+def permitir_unidad(op: Operacion, usuario: Usuario, caja_id: int, unidad_id: int) -> None:
+    """Permite la caja en la unidad. Si ya lo estaba, no hace nada (ni deja movimiento)."""
+    _solo_admin(usuario)
+    caja, unidad = _caja_y_unidad(op, caja_id, unidad_id)
+    nueva = op.con.execute(
+        "INSERT INTO preboletas.tipos_caja_unidades (tipo_caja_id, unidad_negocio_id) VALUES (%s, %s) "
+        "ON CONFLICT DO NOTHING RETURNING 1",
+        (caja_id, unidad_id),
+    ).fetchone()
+    if nueva is not None:
+        op.mov("tipo_caja", unidad_id, f"{caja} permitida en {unidad}")
+
+
+def quitar_unidad(op: Operacion, usuario: Usuario, caja_id: int, unidad_id: int) -> None:
+    """Siempre se puede: las preboletas ya creadas conservan su caja (ninguna apunta a esta tabla)."""
+    _solo_admin(usuario)
+    caja, unidad = _caja_y_unidad(op, caja_id, unidad_id)
+    borrada = op.con.execute(
+        "DELETE FROM preboletas.tipos_caja_unidades WHERE tipo_caja_id = %s AND unidad_negocio_id = %s RETURNING 1",
+        (caja_id, unidad_id),
+    ).fetchone()
+    if borrada is None:
+        raise NoEncontrado("Esa caja no está permitida en esa unidad.")
+    op.mov("tipo_caja", unidad_id, f"{caja} ya no se permite en {unidad}")
 
 
 def unidades(con: Conexion) -> list[dict[str, Any]]:
