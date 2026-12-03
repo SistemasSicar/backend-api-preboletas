@@ -1683,6 +1683,122 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "Preboletas y báscula"
+        ],
+        "summary": "Editar una preboleta pendiente (su comprador o un Admin)",
+        "description": "Cambia cantidad y tipo de negociación (kilos o cajas), caja y fecha de llegada; todo opcional.\nSolo con la preboleta **pendiente**: sin cargas activas (las canceladas no cuentan) y sin camión en báscula.\nMínimo y máximo se recalculan con la tolerancia de la propia preboleta. Si la preboleta sigue el precio\ndel día, al cambiar la fecha toma el del nuevo día (o queda sin precio); con precio propio lo conserva.\nDeja un movimiento por cada campo que cambió, con el valor anterior y el nuevo.",
+        "operationId": "editar_preboletas__preboleta_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "preboleta_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Preboleta Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EdicionPreboleta"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, vencido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No es su comprador ni Admin (el basculista nunca edita).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe o no es visible para tu rol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validacion, caja_no_permitida o fecha_pasada (solo un Admin usa fechas pasadas).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No está pendiente: preboleta_con_cargas, preboleta_en_bascula o preboleta_cerrada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/preboletas/{preboleta_id}/multiples-cargas": {
@@ -5597,6 +5713,11 @@
           "operar_bascula": {
             "type": "boolean",
             "title": "Operar Bascula"
+          },
+          "editar": {
+            "type": "boolean",
+            "title": "Editar",
+            "description": "Su comprador o un Admin, y la preboleta pendiente (sin cargas ni camión)."
           }
         },
         "type": "object",
@@ -5606,7 +5727,8 @@
           "multiples_cargas",
           "cerrar_a_mano",
           "cambiar_comprador",
-          "operar_bascula"
+          "operar_bascula",
+          "editar"
         ],
         "title": "Acciones"
       },
@@ -6869,6 +6991,71 @@
         ],
         "title": "DetallePreboleta"
       },
+      "EdicionPreboleta": {
+        "properties": {
+          "tipo_negociacion": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "kilos",
+                  "cajas"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tipo Negociacion",
+            "description": "Si cambia, también hay que mandar `cantidad`."
+          },
+          "cantidad": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cantidad",
+            "description": "Kilos o cajas, según tipo_negociacion (el nuevo o el actual)."
+          },
+          "tipo_caja_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tipo Caja Id",
+            "description": "Activa y permitida para la fruta. En kilos, las cajas se recalculan."
+          },
+          "fecha_llegada": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fecha Llegada",
+            "description": "Comprador: hoy o después; Admin: también fechas pasadas (400 fecha_pasada)."
+          }
+        },
+        "type": "object",
+        "title": "EdicionPreboleta",
+        "description": "Todo opcional: lo que no se manda no cambia."
+      },
       "Entrega": {
         "properties": {
           "canal": {
@@ -8016,7 +8203,7 @@
               }
             ],
             "title": "Fecha Llegada",
-            "description": "Vacío = hoy (México)."
+            "description": "Vacío = hoy (México). Comprador: hoy o después; Admin: también fechas pasadas (400 fecha_pasada)."
           },
           "comprador_id": {
             "anyOf": [
