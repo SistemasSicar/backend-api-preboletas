@@ -129,7 +129,10 @@ def detalle(preboleta_id: int, usuario: UsuarioActual, servicios: ServiciosDep) 
             "model": RespuestaError,
             "description": "validacion, caja_no_permitida o fecha_pasada (solo un Admin usa fechas pasadas).",
         },
-        403: {"model": RespuestaError, "description": "No es su comprador ni Admin (el basculista nunca edita)."},
+        403: {
+            "model": RespuestaError,
+            "description": "sin_permiso: no es su comprador ni Admin (el basculista nunca edita).",
+        },
         409: {
             "model": RespuestaError,
             "description": "No está pendiente: preboleta_con_cargas, preboleta_en_bascula o preboleta_cerrada.",

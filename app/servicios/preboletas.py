@@ -566,7 +566,7 @@ def editar(op: Operacion, usuario: Usuario, preboleta_id: int, d: DatosEdicion) 
     con = op.con
     actual = cargar_visible(con, usuario, preboleta_id)
     if not usuario.es_dueno(actual["comprador_id"]):
-        raise AccesoDenegado("Solo su comprador o un Admin editan la preboleta.")
+        raise AccesoDenegado("Solo su comprador o un Admin editan la preboleta.", codigo="sin_permiso")
     if d.vacia:
         raise SolicitudInvalida("Indica qué quieres cambiar.")
     # Orden de candados en todo el sistema: báscula → carga → preboleta. Con la báscula tomada no

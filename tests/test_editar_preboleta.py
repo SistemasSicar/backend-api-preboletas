@@ -58,7 +58,8 @@ def test_otro_comprador_y_el_basculista_no_editan(esc: Escenario) -> None:
     r = _editar(esc, pb["id"], esc.comprador2, cantidad=120)
     assert r.status_code == 404  # no la ve
     r = _editar(esc, pb["id"], esc.basculista, cantidad=120)
-    assert r.status_code == 403  # la ve (su unidad), pero nunca edita
+    # La ve (su unidad), pero nunca edita. Código propio: rol_insuficiente cierra la sesión en la app.
+    assert r.status_code == 403 and r.json()["codigo"] == "sin_permiso"
     assert esc.detalle(pb["id"])["preboleta"]["cajas_negociadas"] == 100
     assert esc.e.uno("SELECT count(*) AS n FROM preboletas.movimientos WHERE tipo = 'cantidad_preboleta'")["n"] == 0
 

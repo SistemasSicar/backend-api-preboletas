@@ -1739,7 +1739,7 @@
             }
           },
           "403": {
-            "description": "No es su comprador ni Admin (el basculista nunca edita).",
+            "description": "sin_permiso: no es su comprador ni Admin (el basculista nunca edita).",
             "content": {
               "application/json": {
                 "schema": {
