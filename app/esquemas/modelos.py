@@ -165,7 +165,10 @@ class NuevaPreboleta(BaseModel):
     cantidad: Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)] = Field(
         description="Kilos o cajas, según tipo_negociacion."
     )
-    fecha_llegada: date | None = Field(default=None, description="Vacío = hoy (México).")
+    fecha_llegada: date | None = Field(
+        default=None,
+        description="Vacío = hoy (México). Comprador: hoy o después; Admin: también fechas pasadas (400 fecha_pasada).",
+    )
     comprador_id: int | None = Field(default=None, description="Solo Admin: crear para otro comprador.")
     multiples_cargas: bool = False
     precio_kg: Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=4)] | None = Field(

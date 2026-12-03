@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+from typing import Any
+
 from tests.conftest import LIMON, PERSA, TEC, YUC, Escenario
 
 
@@ -45,6 +48,30 @@ def test_caja_no_permitida_y_sin_tolerancia(esc: Escenario) -> None:
     caja_persa = esc.e.caja("Caja persa", "20", frutas=(PERSA,))
     r = esc.e.cliente.post("/preboletas", json={**datos, "tipo_caja_id": caja_persa}, headers=esc.comprador["h"])
     assert r.status_code == 400 and r.json()["codigo"] == "sin_tolerancia"
+
+
+def test_fecha_pasada_al_crear(esc: Escenario) -> None:
+    hoy: date = esc.e.uno("SELECT core.hoy() AS h")["h"]
+    ayer = (hoy - timedelta(days=1)).isoformat()
+    datos = {
+        "proveedor_cuenta": "MP2520",
+        "producto_codigo": LIMON,
+        "unidad_negocio_id": YUC,
+        "tipo_caja_id": esc.caja_id,
+        "tipo_negociacion": "cajas",
+        "cantidad": 100,
+        "fecha_llegada": ayer,
+    }
+    r = esc.e.cliente.post("/preboletas", json=datos, headers=esc.comprador["h"])
+    assert r.status_code == 400 and r.json()["codigo"] == "fecha_pasada"
+    assert r.json()["mensaje"] == "Solo un Admin puede usar una fecha pasada."
+    assert esc.e.uno("SELECT count(*) AS n FROM preboletas.preboletas")["n"] == 0
+    pb = esc.crear_preboleta(esc.admin, fecha_llegada=ayer)
+    assert esc.detalle(pb["id"])["preboleta"]["fecha_llegada"] == ayer
+    # Hoy, vacía (= hoy) y futuras: el comprador sí.
+    esc.crear_preboleta(fecha_llegada=hoy.isoformat())
+    esc.crear_preboleta(fecha_llegada=(hoy + timedelta(days=3)).isoformat())
+    assert esc.detalle(esc.crear_preboleta()["id"])["preboleta"]["fecha_llegada"] == hoy.isoformat()
 
 
 def test_proveedor_o_fruta_inexistentes(esc: Escenario) -> None:
@@ -145,9 +172,14 @@ def test_visibilidad_por_rol(esc: Escenario) -> None:
     assert esc.e.cliente.get("/preboletas", headers=esc.basculista["h"]).json()["total"] == 1
 
 
+def _atrasada(esc: Escenario) -> dict[str, Any]:
+    """Solo un Admin crea con fecha pasada; queda a nombre del comprador para que la vea en su lista."""
+    return esc.crear_preboleta(esc.admin, comprador_id=esc.comprador["id"], fecha_llegada="2020-01-01")
+
+
 def test_lista_por_omision_es_hoy_mas_atrasadas(esc: Escenario) -> None:
     hoy = esc.crear_preboleta()
-    ayer = esc.crear_preboleta(fecha_llegada="2020-01-01")
+    ayer = _atrasada(esc)
     manana = esc.crear_preboleta(fecha_llegada="2099-01-01")
     lista = esc.e.cliente.get("/preboletas", headers=esc.comprador["h"]).json()
     ids = {p["id"] for p in lista["elementos"]}
@@ -159,7 +191,7 @@ def test_lista_por_omision_es_hoy_mas_atrasadas(esc: Escenario) -> None:
 
 def test_lista_por_omision_mas_recientes_primero(esc: Escenario) -> None:
     """La recién creada sale arriba; las atrasadas, al final."""
-    atrasada = esc.crear_preboleta(fecha_llegada="2020-01-01")
+    atrasada = _atrasada(esc)
     primera = esc.crear_preboleta()
     segunda = esc.crear_preboleta()
     lista = esc.e.cliente.get("/preboletas", headers=esc.comprador["h"]).json()

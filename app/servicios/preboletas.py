@@ -18,7 +18,7 @@ from app.config import CLAVE_APP, Configuracion
 from app.errores import AccesoDenegado, Conflicto, NoEncontrado, SolicitudInvalida
 from app.integraciones.dataverse import Fruta, Proveedor
 from app.servicios import cantidad, propuestas
-from app.servicios.comun import Operacion, cargar_preboleta, folio, nombre_colaborador, nombre_unidad
+from app.servicios.comun import Operacion, cargar_preboleta, folio, hoy, nombre_colaborador, nombre_unidad
 from app.usuario import PERMISO_AUTORIZAR, ROL_ADMIN, ROL_COMPRADOR, Usuario
 
 
@@ -365,11 +365,18 @@ def calcular_cajas(tipo_negociacion: str, cantidad: Decimal, kg_por_caja: Decima
     return int(cantidad)
 
 
+def validar_fecha_llegada(con: Conexion, usuario: Usuario, fecha: date | None) -> None:
+    """Comprador: hoy o después (hora de México). Admin: cualquier fecha, también pasadas. Vacía = hoy."""
+    if fecha is not None and not usuario.es_admin and fecha < hoy(con):
+        raise SolicitudInvalida("Solo un Admin puede usar una fecha pasada.", codigo="fecha_pasada")
+
+
 def crear(op: Operacion, usuario: Usuario, d: DatosNueva, proveedor: Proveedor, fruta: Fruta) -> tuple[int, int | None]:
     """Devuelve (id de la preboleta, id de la propuesta de precio si se creó)."""
     con = op.con
     if not (usuario.es_comprador or usuario.es_admin):
         raise AccesoDenegado("Solo compradores y Admin crean preboletas.")
+    validar_fecha_llegada(con, usuario, d.fecha_llegada)
     if con.execute("SELECT 1 FROM core.unidades_negocio WHERE id = %s", (d.unidad_negocio_id,)).fetchone() is None:
         raise SolicitudInvalida("Elige la unidad.")
     caja = con.execute(
