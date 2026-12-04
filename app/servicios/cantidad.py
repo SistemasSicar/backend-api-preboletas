@@ -19,7 +19,15 @@ from typing import Any
 
 from app.bd import Conexion
 from app.errores import AccesoDenegado, Conflicto, NoEncontrado, SolicitudInvalida
-from app.servicios.comun import NOMBRE_ESTADO_PB, NOMBRE_INCIDENCIA, Operacion, admins, cargar_preboleta, folio
+from app.servicios.comun import (
+    NOMBRE_ESTADO_PB,
+    NOMBRE_INCIDENCIA,
+    Operacion,
+    admins,
+    basculistas,
+    cargar_preboleta,
+    folio,
+)
 from app.usuario import Usuario
 
 
@@ -337,7 +345,10 @@ def cierre_manual(op: Operacion, usuario: Usuario, preboleta_id: int, observacio
 def resolver_incidencia_cantidad(
     op: Operacion, usuario: Usuario, incidencia_id: int, decision: str, comentario: str | None
 ) -> None:
-    """La autoriza o rechaza cualquier comprador (de cualquier unidad) o un Admin. No cambia el acumulado."""
+    """
+    La autoriza o rechaza cualquier comprador (de cualquier unidad) o un Admin. No cambia el acumulado.
+    Avisa al comprador dueño si resolvió otro y, si se RECHAZA una sobre-entrega, a los basculistas de la unidad.
+    """
     if not (usuario.es_comprador or usuario.es_admin):
         raise AccesoDenegado("Autoriza cualquier comprador o un Admin.")
     inc = op.con.execute("SELECT * FROM preboletas.incidencias WHERE id = %s FOR UPDATE", (incidencia_id,)).fetchone()
@@ -378,6 +389,18 @@ def resolver_incidencia_cantidad(
             push=f"Incidencia de cantidad {decision}",
             preboleta_id=pb["id"],
             incidencia_id=incidencia_id,
+        )
+    if decision == "rechazada" and inc["tipo"] == "sobre_entrega":
+        # Si se rechaza, el camión puede tener que retirarse: el basculista de la unidad debe cancelar su
+        # entrada antes de la 1ra pesada. Sin quien rechazó ni el comprador dueño (ya tiene su propio aviso).
+        op.notificar(
+            [b for b in basculistas(op.con, pb["unidad_negocio_id"]) if b != pb["comprador_id"]],
+            f"{usuario.nombre} rechazó la {nombre.lower()} de {f}. "
+            "Si el camión debe retirarse, cancela su entrada antes de la 1ra pesada.",
+            push="Incidencia de cantidad rechazada",
+            preboleta_id=pb["id"],
+            incidencia_id=incidencia_id,
+            excluir_a_quien_actua=True,
         )
 
 
