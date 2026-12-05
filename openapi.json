@@ -2113,7 +2113,7 @@
           "Preboletas y báscula"
         ],
         "summary": "Cierre Manual",
-        "description": "Cerrar a mano con observación obligatoria. Queda incidencia 'cierre_manual' (y faltante si aplica).",
+        "description": "Cerrar a mano con observación obligatoria. Queda incidencia 'cierre_manual' y, abajo del mínimo, un faltante\nya autorizado por quien cerró (\"Autorizado al cerrar a mano: <observación>\"), sin aviso de faltante.",
         "operationId": "cierre_manual_preboletas__preboleta_id__cierre_manual_post",
         "security": [
           {

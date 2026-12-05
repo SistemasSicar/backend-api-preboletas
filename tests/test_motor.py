@@ -229,7 +229,7 @@ def test_cierre_manual(esc: Escenario) -> None:
     assert d["preboleta"]["estado"] == "terminado_con_incidencias"
     assert {(i["tipo"], i["estado"]) for i in d["incidencias"]} == {
         ("cierre_manual", "registrada"),
-        ("faltante", "pendiente"),
+        ("faltante", "autorizada"),  # quien cierra a mano abajo del mínimo acepta el faltante
     }
     # Una carga nueva la reabre y cancela el cierre a mano y el faltante.
     esc.entrada(pb["id"], 60)
