@@ -182,6 +182,23 @@ tests/               pytest contra PostgreSQL temporal
   de aviso (título) y el folio (cuerpo), ej. "Nueva propuesta de precio" / `PB-0123`. Nunca precios, proveedor,
   cajas, kilos ni observaciones. El `data` lleva solo los ids para abrir la pantalla (`preboleta_id`,
   `incidencia_id`, `propuesta_id`). La campana (`GET /notificaciones`) y el correo conservan el texto completo.
+- **Prioridad de los push:** todos salen con `priority: "high"` y `channelId: "avisos"` (`CANAL_ANDROID`), el canal
+  de importancia alta que crea la app. `tests/test_push_prioridad.py` cuida, de punta a punta, que los de
+  incidencias de cantidad (nueva, autorizada y rechazada) nunca la pierdan.
+- **Faltante del cierre a mano** (`POST /preboletas/{id}/cierre-manual`): si queda debajo del mínimo (con o sin
+  cargas), quien cierra acepta el faltante:
+  - Se crea **ya autorizado**, resuelto por quien cerró en ese momento, con el comentario
+    `Autorizado al cerrar a mano: <observación>`. Si ya había un faltante **pendiente** (nació al entrar a báscula),
+    se autoriza igual. Uno ya autorizado o rechazado no se toca.
+  - Bitácora a nombre de quien cerró: `incidencia_faltante` (si se crea) e `incidencia_autorizada`.
+  - **No** se avisa "Faltante en PB-XXXX…" (no queda nada por decidir). Sí siguen "X cerró a mano…" y
+    "PB-XXXX se cerró con incidencias", como antes.
+  - Ya no se puede autorizar ni rechazar (409 `incidencia_resuelta`).
+  - El **cierre automático** no cambia: si se cierra sola debajo del mínimo, su faltante nace **pendiente** y avisa.
+  - **Al reabrirse** (llega una carga, se concilia una boleta o D365 cancela una) el faltante autorizado se cancela
+    como cualquier faltante vigente (comentario `… | Cancelada: Preboleta reabierta`). Si después el motor la cierra
+    solo debajo del mínimo, nace un faltante **pendiente** nuevo: la autorización era de un cierre que ya no aplica.
+    Con múltiples cargas queda abierta hasta que alguien la vuelva a cerrar a mano (y su faltante vuelve a nacer autorizado).
 - **Cajas permitidas** (migración 0007 de DB Core, tabla `preboletas.tipos_caja_unidades`): una caja se ofrece y se
   acepta solo si está activa, permitida para la fruta y permitida en la unidad; si no, 400 `caja_no_permitida`.
   - `GET /tipos-caja?producto_codigo=&unidad_negocio_id=` filtra por las dos; cada caja trae `frutas` y `unidades`.

@@ -168,7 +168,10 @@ def multiples(preboleta_id: int, datos: CambioMultiples, usuario: UsuarioActual,
 
 @router.post("/preboletas/{preboleta_id}/cierre-manual", response_model=Ok, responses=_409)
 def cierre_manual(preboleta_id: int, datos: CierreManual, usuario: UsuarioActual, servicios: ServiciosDep) -> Ok:
-    """Cerrar a mano con observación obligatoria. Queda incidencia 'cierre_manual' (y faltante si aplica)."""
+    """
+    Cerrar a mano con observación obligatoria. Queda incidencia 'cierre_manual' y, abajo del mínimo, un faltante
+    ya autorizado por quien cerró ("Autorizado al cerrar a mano: <observación>"), sin aviso de faltante.
+    """
 
     def accion(op: Operacion) -> None:
         preboletas.cargar_visible(op.con, usuario, preboleta_id)

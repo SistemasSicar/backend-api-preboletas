@@ -9,6 +9,7 @@ Reglas (del prototipo, con las correcciones acordadas en el plan):
     PENDIENTE (cada carga es un hecho nuevo); al reevaluar, si no hay ninguna VIGENTE.
   * Faltante: el acumulado queda abajo del mínimo en una preboleta de UNA carga (sin múltiples
     cargas), al entrar a báscula o al cerrar. Hay como máximo una vigente (índice único en la base).
+    Al cerrar A MANO abajo del mínimo (con o sin cargas) el faltante queda autorizado por quien cerró.
   * Una incidencia autorizada o rechazada sigue contando: la preboleta cierra "con incidencias".
   * Nunca frenan la operación.
 """
@@ -54,6 +55,33 @@ def crear_incidencia_cantidad(
     op: Operacion, pb: dict[str, Any], tipo: str, *, recepcion_id: int | None = None, boleta_id: int | None = None
 ) -> int:
     """Crea una sobre-entrega o un faltante con la foto del acumulado y avisa al comprador y a los Admin."""
+    # La registra quien hizo la carga; si nace al cerrar o reevaluar sola, es del sistema.
+    inc_id, texto_aviso = _insertar_incidencia_cantidad(
+        op, pb, tipo, recepcion_id=recepcion_id, boleta_id=boleta_id, sistema=recepcion_id is None
+    )
+    op.notificar(
+        [pb["comprador_id"], *admins(op.con)],
+        texto_aviso,
+        push="Incidencia de cantidad",
+        preboleta_id=pb["id"],
+        incidencia_id=inc_id,
+    )
+    return inc_id
+
+
+def _insertar_incidencia_cantidad(
+    op: Operacion,
+    pb: dict[str, Any],
+    tipo: str,
+    *,
+    recepcion_id: int | None = None,
+    boleta_id: int | None = None,
+    sistema: bool,
+) -> tuple[int, str]:
+    """
+    Inserta la incidencia (pendiente) con su movimiento y su evento, SIN avisar.
+    Devuelve su id y el texto del aviso, por si quien llama debe mandarlo.
+    """
     a = acumulado(op.con, pb["id"])
     limite = int(pb["cajas_maximas"] if tipo == "sobre_entrega" else pb["cajas_minimas"])
     fila = op.con.execute(
@@ -70,7 +98,6 @@ def crear_incidencia_cantidad(
     inc_id = int(fila["id"])
     palabra = "máximo" if tipo == "sobre_entrega" else "mínimo"
     texto = f"{NOMBRE_INCIDENCIA[tipo]} en {folio(pb['id'])}: {a} cajas, {palabra} {limite}"
-    # La registra quien hizo la carga; si nace al cerrar o reevaluar sola, es del sistema.
     op.mov(
         f"incidencia_{tipo}",
         pb["unidad_negocio_id"],
@@ -78,7 +105,7 @@ def crear_incidencia_cantidad(
         preboleta_id=pb["id"],
         recepcion_id=recepcion_id,
         incidencia_id=inc_id,
-        sistema=recepcion_id is None,
+        sistema=sistema,
     )
     op.evento(
         "incidencia.creada",
@@ -88,14 +115,41 @@ def crear_incidencia_cantidad(
         preboleta_id=pb["id"],
         comprador_id=pb["comprador_id"],
     )
-    op.notificar(
-        [pb["comprador_id"], *admins(op.con)],
-        f"{NOMBRE_INCIDENCIA[tipo]} en {folio(pb['id'])} ({pb['proveedor_nombre']}): {a} cajas, {palabra} {limite}.",
-        push="Incidencia de cantidad",
-        preboleta_id=pb["id"],
-        incidencia_id=inc_id,
+    texto_aviso = (
+        f"{NOMBRE_INCIDENCIA[tipo]} en {folio(pb['id'])} ({pb['proveedor_nombre']}): {a} cajas, {palabra} {limite}."
     )
-    return inc_id
+    return inc_id, texto_aviso
+
+
+def _autorizar_faltante_al_cerrar(
+    op: Operacion, usuario: Usuario, pb: dict[str, Any], incidencia_id: int, observacion: str
+) -> None:
+    """
+    Quien cierra a mano debajo del mínimo acepta el faltante: queda autorizado por esa persona en ese momento,
+    con su movimiento. No avisa (no queda nada pendiente); el aviso de "se cerró con incidencias" sale aparte.
+    """
+    comentario = f"Autorizado al cerrar a mano: {observacion}"
+    op.con.execute(
+        "UPDATE preboletas.incidencias SET estado = 'autorizada', resuelto_por_id = %s, resuelto_at = now(), "
+        "comentario = %s WHERE id = %s",
+        (usuario.colaborador_id, comentario, incidencia_id),
+    )
+    op.mov(
+        "incidencia_autorizada",
+        pb["unidad_negocio_id"],
+        f"{NOMBRE_INCIDENCIA['faltante']} de {folio(pb['id'])} autorizada por {usuario.nombre}: {comentario}",
+        preboleta_id=pb["id"],
+        incidencia_id=incidencia_id,
+    )
+    op.evento(
+        "incidencia.resuelta",
+        incidencia_id=incidencia_id,
+        tipo="faltante",
+        estado="autorizada",
+        unidad_negocio_id=pb["unidad_negocio_id"],
+        preboleta_id=pb["id"],
+        comprador_id=pb["comprador_id"],
+    )
 
 
 def cancelar_incidencia(op: Operacion, inc: dict[str, Any], motivo: str) -> None:
@@ -272,7 +326,12 @@ def evaluar_cierre(op: Operacion, pb: dict[str, Any]) -> None:
 def cierre_manual(op: Operacion, usuario: Usuario, preboleta_id: int, observacion: str) -> None:
     """
     El comprador (o un Admin) cierra aunque no se complete lo negociado. Siempre queda una
-    incidencia informativa 'cierre_manual' (nace 'registrada') y, abajo del mínimo, un faltante.
+    incidencia informativa 'cierre_manual' (nace 'registrada').
+
+    Abajo del mínimo (con o sin cargas) también queda un faltante, pero ya AUTORIZADO por quien cerró,
+    con "Autorizado al cerrar a mano: <observación>": no se avisa "Faltante en…" porque no queda nada
+    por decidir. Si ya había un faltante PENDIENTE (nació al entrar a báscula), se autoriza igual; uno
+    ya autorizado o rechazado no se toca. El cierre automático no cambia: su faltante nace pendiente.
     """
     pb = cargar_preboleta(op.con, preboleta_id, bloquear=True)
     if not usuario.es_dueno(pb["comprador_id"]):
@@ -300,8 +359,18 @@ def cierre_manual(op: Operacion, usuario: Usuario, preboleta_id: int, observacio
         raise SolicitudInvalida("La observación es obligatoria para cerrar a mano.")
 
     a = acumulado(op.con, pb["id"])
-    if a < pb["cajas_minimas"] and not incidencia_vigente(op.con, pb["id"], "faltante"):
-        crear_incidencia_cantidad(op, pb, "faltante")
+    if a < pb["cajas_minimas"]:
+        # Como máximo hay un faltante vigente (uq_incidencia_faltante_vigente).
+        vigente = op.con.execute(
+            "SELECT id, estado FROM preboletas.incidencias WHERE preboleta_id = %s AND tipo = 'faltante' "
+            "AND estado <> 'cancelada' FOR UPDATE",
+            (pb["id"],),
+        ).fetchone()
+        if vigente is None:
+            faltante_id, _ = _insertar_incidencia_cantidad(op, pb, "faltante", sistema=False)
+            _autorizar_faltante_al_cerrar(op, usuario, pb, faltante_id, obs)
+        elif vigente["estado"] == "pendiente":
+            _autorizar_faltante_al_cerrar(op, usuario, pb, int(vigente["id"]), obs)
     fila = op.con.execute(
         """
         INSERT INTO preboletas.incidencias
