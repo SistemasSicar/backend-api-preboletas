@@ -182,6 +182,9 @@ tests/               pytest contra PostgreSQL temporal
   de aviso (título) y el folio (cuerpo), ej. "Nueva propuesta de precio" / `PB-0123`. Nunca precios, proveedor,
   cajas, kilos ni observaciones. El `data` lleva solo los ids para abrir la pantalla (`preboleta_id`,
   `incidencia_id`, `propuesta_id`). La campana (`GET /notificaciones`) y el correo conservan el texto completo.
+- **Prioridad de los push:** todos salen con `priority: "high"` y `channelId: "avisos"` (`CANAL_ANDROID`), el canal
+  de importancia alta que crea la app. `tests/test_push_prioridad.py` cuida, de punta a punta, que los de
+  incidencias de cantidad (nueva, autorizada y rechazada) nunca la pierdan.
 - **Cajas permitidas** (migración 0007 de DB Core, tabla `preboletas.tipos_caja_unidades`): una caja se ofrece y se
   acepta solo si está activa, permitida para la fruta y permitida en la unidad; si no, 400 `caja_no_permitida`.
   - `GET /tipos-caja?producto_codigo=&unidad_negocio_id=` filtra por las dos; cada caja trae `frutas` y `unidades`.
