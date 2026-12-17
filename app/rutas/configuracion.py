@@ -159,6 +159,7 @@ def quitar_permiso(
 
 @router.put("/colaboradores/{colaborador_id}/canales", response_model=Ok, summary="Canales de aviso (correo, push)")
 def canales(colaborador_id: int, datos: Canales, usuario: UsuarioActual, servicios: ServiciosDep) -> Ok:
+    """Solo cambia los canales que se mandan (vacío = no cambia). Sin ninguno: 400 validacion."""
     en_transaccion(
         servicios,
         usuario,

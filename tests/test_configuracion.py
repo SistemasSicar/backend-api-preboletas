@@ -301,6 +301,27 @@ def test_permisos_y_canales(esc: Escenario) -> None:
     assert "permiso_colaborador" in {m["tipo"] for m in esc.e.todos("SELECT tipo FROM preboletas.movimientos")}
 
 
+def test_canales_por_casilla_no_se_pisan(esc: Escenario) -> None:
+    """Cada casilla manda solo su canal: marcar correo y luego push deja los dos (antes el 2do deshacía el 1ro)."""
+    ruta = f"/colaboradores/{esc.comprador2['id']}/canales"
+
+    def canales() -> list[str]:
+        lista = {c["id"]: c for c in esc.e.cliente.get("/admin/colaboradores", headers=esc.admin["h"]).json()}
+        resultado: list[str] = lista[esc.comprador2["id"]]["canales"]
+        return resultado
+
+    assert esc.e.cliente.put(ruta, json={"correo": True}, headers=esc.admin["h"]).status_code == 200
+    assert esc.e.cliente.put(ruta, json={"push": True}, headers=esc.admin["h"]).status_code == 200
+    assert canales() == ["correo", "push"]
+    assert esc.e.cliente.put(ruta, json={"push": False}, headers=esc.admin["h"]).status_code == 200
+    assert canales() == ["correo"]  # quitar push no toca correo
+    assert esc.e.cliente.put(ruta, json={"push": None, "correo": False}, headers=esc.admin["h"]).status_code == 200
+    assert canales() == []
+    r = esc.e.cliente.put(ruta, json={}, headers=esc.admin["h"])
+    assert r.status_code == 400 and r.json()["codigo"] == "validacion"
+    assert esc.e.cliente.put(ruta, json={"correo": True}, headers=esc.comprador["h"]).status_code == 403
+
+
 # ----------------------------------------------------------------------
 # Avisos: campana, correo y push
 # ----------------------------------------------------------------------

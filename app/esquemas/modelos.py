@@ -742,8 +742,10 @@ class ColaboradorAdmin(ColaboradorBreve):
 
 
 class Canales(BaseModel):
-    correo: bool
-    push: bool
+    """Solo cambia el canal que se manda: así dos casillas marcadas seguidas no se pisan. Al menos uno."""
+
+    correo: bool | None = Field(default=None, description="Vacío = no cambia.")
+    push: bool | None = Field(default=None, description="Vacío = no cambia.")
 
 
 # ----------------------------------------------------------------------
