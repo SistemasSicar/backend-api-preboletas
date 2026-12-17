@@ -96,17 +96,24 @@ class Filtros:
     desde: date | None = None
     hasta: date | None = None
     estados: tuple[str, ...] = ()
+    atrasadas: bool = False
     limite: int = 100
 
     @property
     def sin_filtros(self) -> bool:
         """Sin filtros = las programadas para hoy más las atrasadas (la unidad no cuenta como filtro)."""
-        return not (self.comprador_id or self.proveedor_cuenta or self.desde or self.hasta or self.estados)
+        return not (
+            self.comprador_id or self.proveedor_cuenta or self.desde or self.hasta or self.estados or self.atrasadas
+        )
 
 
-_SELECT_LISTA = """
+# Regla única de «atrasada» (alias v = v_preboletas): su fecha de llegada ya pasó y sigue abierta.
+# La usan el campo `atrasada` de la lista y del detalle, la lista por omisión y el filtro `atrasadas`.
+ATRASADA_SQL = "(v.fecha_llegada < core.hoy() AND v.cerrada_at IS NULL)"
+
+_SELECT_LISTA = f"""
     SELECT v.*, u.nombre AS unidad, COALESCE(c.nombre, c.correo) AS comprador, tc.nombre AS tipo_caja,
-           (v.fecha_llegada < core.hoy() AND v.cerrada_at IS NULL) AS atrasada, tpe.clave AS tipo_pago_clave
+           {ATRASADA_SQL} AS atrasada, tpe.clave AS tipo_pago_clave
       FROM preboletas.v_preboletas v
       JOIN core.unidades_negocio u ON u.id = v.unidad_negocio_id
       JOIN core.colaboradores c ON c.id = v.comprador_id
@@ -126,7 +133,7 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
     # Siempre de la más reciente a la más antigua: primero las de hoy (la recién creada arriba), luego las atrasadas.
     orden = "v.fecha_llegada DESC, v.id DESC"
     if f.sin_filtros:
-        condiciones.append("(v.fecha_llegada = core.hoy() OR (v.fecha_llegada < core.hoy() AND v.cerrada_at IS NULL))")
+        condiciones.append(f"(v.fecha_llegada = core.hoy() OR {ATRASADA_SQL})")
     else:
         if f.comprador_id is not None:
             condiciones.append("v.comprador_id = %s")
@@ -143,6 +150,8 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
         if f.estados:
             condiciones.append("v.estado = ANY(%s)")
             params.append(list(f.estados))
+        if f.atrasadas:
+            condiciones.append(ATRASADA_SQL)
     where = " AND ".join(condiciones)
     total = con.execute(f"SELECT count(*) AS n FROM preboletas.v_preboletas v WHERE {where}", params).fetchone()
     filas = con.execute(f"{_SELECT_LISTA} WHERE {where} ORDER BY {orden} LIMIT %s", [*params, f.limite]).fetchall()
@@ -183,9 +192,9 @@ def _contar_propuestas_visibles(con: Conexion, usuario: Usuario, elementos: list
 def detalle(con: Conexion, cfg: Configuracion, usuario: Usuario, preboleta_id: int) -> dict[str, Any]:
     cargar_visible(con, usuario, preboleta_id)
     pb = con.execute(
-        """
+        f"""
         SELECT v.*, u.nombre AS unidad, COALESCE(c.nombre, c.correo) AS comprador, tc.nombre AS tipo_caja,
-               (v.fecha_llegada < core.hoy() AND v.cerrada_at IS NULL) AS atrasada,
+               {ATRASADA_SQL} AS atrasada,
                pd.tipo_pago_id AS tipo_pago_dia_id, tpd.nombre AS tipo_pago_dia,
                COALESCE(cp.nombre, cp.correo) AS creado_por, COALESCE(cc.nombre, cc.correo) AS cerrada_por,
                up.nombre AS proveedor_unidad, tpe.clave AS tipo_pago_clave
@@ -354,16 +363,29 @@ class DatosNueva:
     motivo: str | None
 
 
-def es_comprador_valido(con: Conexion, colaborador_id: int) -> bool:
-    """Puede ser comprador de una preboleta quien tenga el rol Comprador o Admin en Preboletas."""
+def validar_comprador_asignable(con: Conexion, usuario: Usuario, colaborador_id: int) -> None:
+    """
+    A quién puede asignar un Admin una preboleta (al crearla o al cambiar el comprador):
+      * a sí mismo (el Admin puede ser comprador de su propia preboleta);
+      * a otra persona solo si tiene el rol Comprador en Preboletas y NO el rol Admin, aunque tenga los dos.
+    """
+    if colaborador_id == usuario.colaborador_id:
+        return
     fila = con.execute(
         """
-        SELECT 1 FROM core.colaborador_acceso ca JOIN core.apps a ON a.id = ca.app_id AND a.clave = %s
-         WHERE ca.colaborador_id = %s AND ca.rol IN (%s, %s) LIMIT 1
+        SELECT COALESCE(array_agg(ca.rol), '{}') AS roles
+          FROM core.colaborador_acceso ca JOIN core.apps a ON a.id = ca.app_id AND a.clave = %s
+         WHERE ca.colaborador_id = %s
         """,
-        (CLAVE_APP, colaborador_id, ROL_COMPRADOR, ROL_ADMIN),
+        (CLAVE_APP, colaborador_id),
     ).fetchone()
-    return fila is not None
+    roles = set(fila["roles"]) if fila else set()
+    if ROL_ADMIN in roles:
+        raise SolicitudInvalida(
+            "Un Admin no puede asignar la preboleta a otro Admin. Elige un comprador.", codigo="comprador_es_admin"
+        )
+    if ROL_COMPRADOR not in roles:
+        raise SolicitudInvalida("Elige un comprador.", codigo="comprador_no_valido")
 
 
 def calcular_cajas(tipo_negociacion: str, cantidad: Decimal, kg_por_caja: Decimal) -> int:
@@ -450,8 +472,7 @@ def crear(op: Operacion, usuario: Usuario, d: DatosNueva, proveedor: Proveedor, 
     if d.comprador_id is not None and d.comprador_id != usuario.colaborador_id:
         if not usuario.es_admin:
             raise AccesoDenegado("Solo un Admin crea preboletas para otro comprador.")
-        if not es_comprador_valido(con, d.comprador_id):
-            raise SolicitudInvalida("Elige un comprador.")
+        validar_comprador_asignable(con, usuario, d.comprador_id)
         comprador = d.comprador_id
     # El sitio que trae el proveedor en D365 solo se guarda si es una unidad conocida.
     sitio = proveedor.sitio
@@ -732,8 +753,7 @@ def cambiar_comprador(op: Operacion, usuario: Usuario, preboleta_id: int, nuevo:
     if not usuario.es_admin:
         raise AccesoDenegado("Solo un Admin cambia el comprador.")
     pb = cargar_preboleta(op.con, preboleta_id, bloquear=True)
-    if not es_comprador_valido(op.con, nuevo):
-        raise SolicitudInvalida("Elige un comprador.")
+    validar_comprador_asignable(op.con, usuario, nuevo)
     antes = int(pb["comprador_id"])
     if antes == nuevo:
         return

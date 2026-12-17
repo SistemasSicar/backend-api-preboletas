@@ -125,6 +125,66 @@ def test_basculista_no_crea_y_comprador_no_crea_para_otro(esc: Escenario) -> Non
     assert esc.detalle(pb["id"])["preboleta"]["comprador_id"] == esc.comprador2["id"]
 
 
+def test_admin_no_asigna_a_otro_admin(esc: Escenario) -> None:
+    """Un Admin puede ser comprador de su preboleta, pero no asignarla a otro Admin (aunque también sea Comprador)."""
+    otro_admin = esc.e.colaborador("Sofia Admin", ["Admin"])
+    admin_y_comprador = esc.e.colaborador("Raul Doble", ["Admin", "Comprador"])
+    sin_rol_comprador = esc.basculista
+    datos = {
+        "proveedor_cuenta": "MP2520",
+        "producto_codigo": LIMON,
+        "unidad_negocio_id": YUC,
+        "tipo_caja_id": esc.caja_id,
+        "tipo_negociacion": "cajas",
+        "cantidad": 10,
+    }
+    for destino, codigo in (
+        (otro_admin, "comprador_es_admin"),
+        (admin_y_comprador, "comprador_es_admin"),
+        (sin_rol_comprador, "comprador_no_valido"),
+    ):
+        r = esc.e.cliente.post("/preboletas", json={**datos, "comprador_id": destino["id"]}, headers=esc.admin["h"])
+        assert r.status_code == 400 and r.json()["codigo"] == codigo, r.text
+        if codigo == "comprador_es_admin":
+            assert r.json()["mensaje"] == "Un Admin no puede asignar la preboleta a otro Admin. Elige un comprador."
+    assert esc.e.uno("SELECT count(*) AS n FROM preboletas.preboletas")["n"] == 0
+    # A un Comprador, a sí mismo (explícito o vacío): sí.
+    assert (
+        esc.detalle(esc.crear_preboleta(esc.admin, comprador_id=esc.comprador["id"])["id"])["preboleta"]["comprador_id"]
+        == esc.comprador["id"]
+    )
+    for cambios in ({"comprador_id": esc.admin["id"]}, {}):
+        pb = esc.crear_preboleta(esc.admin, **cambios)
+        assert esc.detalle(pb["id"])["preboleta"]["comprador_id"] == esc.admin["id"]
+    # Quien tiene los dos roles sí se asigna a sí mismo.
+    pb = esc.crear_preboleta(admin_y_comprador, comprador_id=admin_y_comprador["id"])
+    assert esc.detalle(pb["id"])["preboleta"]["comprador_id"] == admin_y_comprador["id"]
+
+
+def test_cambiar_comprador_no_acepta_admin(esc: Escenario) -> None:
+    otro_admin = esc.e.colaborador("Sofia Admin", ["Admin"])
+    admin_y_comprador = esc.e.colaborador("Raul Doble", ["Admin", "Comprador"])
+    pb = esc.crear_preboleta()
+    ruta = f"/preboletas/{pb['id']}/comprador"
+    for destino, codigo in (
+        (otro_admin, "comprador_es_admin"),
+        (admin_y_comprador, "comprador_es_admin"),
+        (esc.basculista, "comprador_no_valido"),
+    ):
+        r = esc.e.cliente.patch(ruta, json={"comprador_id": destino["id"]}, headers=esc.admin["h"])
+        assert r.status_code == 400 and r.json()["codigo"] == codigo, r.text
+    assert esc.detalle(pb["id"])["preboleta"]["comprador_id"] == esc.comprador["id"]
+    # A otro Comprador y al propio Admin: sí.
+    r = esc.e.cliente.patch(ruta, json={"comprador_id": esc.comprador2["id"]}, headers=esc.admin["h"])
+    assert r.status_code == 200, r.text
+    r = esc.e.cliente.patch(ruta, json={"comprador_id": esc.admin["id"]}, headers=esc.admin["h"])
+    assert r.status_code == 200, r.text
+    assert esc.detalle(pb["id"])["preboleta"]["comprador_id"] == esc.admin["id"]
+    # Solo un Admin cambia el comprador.
+    r = esc.e.cliente.patch(ruta, json={"comprador_id": esc.comprador["id"]}, headers=esc.comprador["h"])
+    assert r.status_code in (403, 404)
+
+
 # ----------------------------------------------------------------------
 # Precio al crear
 # ----------------------------------------------------------------------
@@ -189,6 +249,40 @@ def test_lista_por_omision_es_hoy_mas_atrasadas(esc: Escenario) -> None:
     assert [p["id"] for p in filtrada["elementos"]] == [manana["id"]]
 
 
+def test_filtro_solo_atrasadas(esc: Escenario) -> None:
+    """atrasadas=true filtra en la base (respeta el límite) con la misma regla del campo `atrasada`."""
+    vieja = _atrasada(esc)
+    otra = esc.crear_preboleta(esc.admin, comprador_id=esc.comprador["id"], fecha_llegada="2020-06-01")
+    cerrada = _atrasada(esc)
+    r = esc.e.cliente.post(
+        f"/preboletas/{cerrada['id']}/cierre-manual", json={"observacion": "No vino"}, headers=esc.comprador["h"]
+    )
+    assert r.status_code == 200, r.text
+    esc.crear_preboleta()  # hoy: no es atrasada
+    esc.crear_preboleta(fecha_llegada="2099-01-01")  # futura: tampoco
+
+    def lista(**params: Any) -> dict[str, Any]:
+        r = esc.e.cliente.get("/preboletas", params=params, headers=esc.comprador["h"])
+        assert r.status_code == 200, r.text
+        resultado: dict[str, Any] = r.json()
+        return resultado
+
+    solo = lista(atrasadas="true")
+    assert [p["id"] for p in solo["elementos"]] == [otra["id"], vieja["id"]]  # la cerrada no cuenta
+    assert all(p["atrasada"] for p in solo["elementos"])
+    assert solo["total"] == 2 and not solo["sin_filtros"]
+    # El límite se aplica después del filtro: total sigue siendo 2.
+    uno = lista(atrasadas="true", limite=1)
+    assert [p["id"] for p in uno["elementos"]] == [otra["id"]] and uno["total"] == 2
+    # Se combina con los demás filtros.
+    assert [p["id"] for p in lista(atrasadas="true", desde="2020-03-01")["elementos"]] == [otra["id"]]
+    # false = como si no viniera: la lista por omisión (hoy más atrasadas).
+    assert lista(atrasadas="false")["sin_filtros"]
+    # Otro comprador no ve las ajenas, ni con el filtro.
+    r = esc.e.cliente.get("/preboletas", params={"atrasadas": "true"}, headers=esc.comprador2["h"])
+    assert r.json()["total"] == 0
+
+
 def test_lista_por_omision_mas_recientes_primero(esc: Escenario) -> None:
     """La recién creada sale arriba; las atrasadas, al final."""
     atrasada = _atrasada(esc)
@@ -214,6 +308,32 @@ def test_entrada_ocupa_la_bascula(esc: Escenario) -> None:
     r = esc.e.cliente.post(f"/preboletas/{pb2['id']}/recepciones", json={"cajas": 5}, headers=esc.basculista["h"])
     assert r.status_code == 409 and r.json()["codigo"] == "bascula_ocupada"
     assert rec > 0
+
+
+def test_bascula_preboleta_visible_por_rol(esc: Escenario) -> None:
+    """
+    preboleta_visible = puede abrir el detalle (Admin, su comprador, basculista de la unidad). Con incidencia en
+    la carga, otro comprador ve el camión (detalle_visible) pero no puede abrir la preboleta.
+    """
+    pb = esc.crear_preboleta()
+
+    def yuc(quien: dict[str, Any]) -> dict[str, Any]:
+        basculas = {b["unidad_negocio_id"]: b for b in esc.e.cliente.get("/basculas", headers=quien["h"]).json()}
+        resultado: dict[str, Any] = basculas[YUC]
+        return resultado
+
+    assert yuc(esc.admin)["preboleta_visible"] is False  # LIBRE
+    esc.entrada(pb["id"], 150)  # sobre-entrega (máximo 110): incidencia en la carga
+    for quien in (esc.admin, esc.comprador, esc.basculista):
+        b = yuc(quien)
+        assert b["preboleta_visible"] is True and b["preboleta_id"] == pb["id"]
+        assert esc.e.cliente.get(f"/preboletas/{pb['id']}", headers=quien["h"]).status_code == 200
+    otro = yuc(esc.comprador2)
+    assert otro["incidencia_id"] is not None
+    assert otro["detalle_visible"] is True  # sin cambio en este lote
+    assert otro["preboleta_visible"] is False
+    assert esc.e.cliente.get(f"/preboletas/{pb['id']}", headers=esc.comprador2["h"]).status_code == 404
+    assert yuc(esc.basculista_tec)["preboleta_visible"] is False
 
 
 def test_basculista_de_otra_unidad_no_opera(esc: Escenario) -> None:

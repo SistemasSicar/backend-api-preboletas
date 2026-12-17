@@ -1442,7 +1442,7 @@
           "Preboletas y báscula"
         ],
         "summary": "Preboletas visibles para tu rol",
-        "description": "Sin filtros (aparte de la unidad): las programadas para hoy más las atrasadas de días anteriores.\nCon filtros: las más recientes que los cumplan, hasta `limite`.\nAdmin ve todas; Comprador, las suyas; Basculista, las de su unidad.",
+        "description": "Sin filtros (aparte de la unidad): las programadas para hoy más las atrasadas de días anteriores.\nCon filtros: las más recientes que los cumplan, hasta `limite`. `atrasadas=true` deja solo las atrasadas\ny se combina con los demás filtros.\nAdmin ve todas; Comprador, las suyas; Basculista, las de su unidad.",
         "operationId": "listar_preboletas_get",
         "security": [
           {
@@ -1546,6 +1546,18 @@
             }
           },
           {
+            "name": "atrasadas",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true = solo las atrasadas (fecha de llegada pasada y sin cerrar; la misma regla del campo `atrasada`). Cuenta como filtro.",
+              "default": false,
+              "title": "Atrasadas"
+            },
+            "description": "true = solo las atrasadas (fecha de llegada pasada y sin cerrar; la misma regla del campo `atrasada`). Cuenta como filtro."
+          },
+          {
             "name": "limite",
             "in": "query",
             "required": false,
@@ -1626,7 +1638,7 @@
           "Preboletas y báscula"
         ],
         "summary": "Crear una preboleta (Comprador o Admin)",
-        "description": "Valida en Dataverse el proveedor y la fruta (si Dataverse no responde: 503 y no se guarda),\nla caja permitida para la fruta y que exista tolerancia en la unidad. Si el precio o el tipo de\npago difieren del precio del día, crea una propuesta que requiere autorización.",
+        "description": "Valida en Dataverse el proveedor y la fruta (si Dataverse no responde: 503 y no se guarda),\nla caja permitida para la fruta y que exista tolerancia en la unidad. Si el precio o el tipo de\npago difieren del precio del día, crea una propuesta que requiere autorización.\n`comprador_id` (solo Admin): vacío o el propio = el Admin; otra persona, solo si tiene el rol Comprador\ny no el rol Admin (aunque tenga los dos).",
         "operationId": "crear_preboletas_post",
         "security": [
           {
@@ -1686,6 +1698,16 @@
           },
           "503": {
             "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validacion, caja_no_permitida, sin_tolerancia, fecha_pasada, comprador_es_admin (un Admin no asigna la preboleta a otro Admin) o comprador_no_valido (no tiene el rol Comprador).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2221,6 +2243,7 @@
           "Preboletas y báscula"
         ],
         "summary": "Cambiar el comprador (Admin)",
+        "description": "El nuevo comprador: el propio Admin, o alguien con el rol Comprador y sin el rol Admin.",
         "operationId": "comprador_preboletas__preboleta_id__comprador_patch",
         "security": [
           {
@@ -2291,6 +2314,16 @@
           },
           "503": {
             "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "comprador_es_admin (un Admin no asigna la preboleta a otro Admin) o comprador_no_valido.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4770,6 +4803,7 @@
           "Configuración"
         ],
         "summary": "Canales de aviso (correo, push)",
+        "description": "Solo cambia los canales que se mandan (vacío = no cambia). Sin ninguno: 400 validacion.",
         "operationId": "canales_colaboradores__colaborador_id__canales_put",
         "security": [
           {
@@ -6100,6 +6134,11 @@
             "type": "boolean",
             "title": "Detalle Visible"
           },
+          "preboleta_visible": {
+            "type": "boolean",
+            "title": "Preboleta Visible",
+            "description": "Puede abrir la preboleta del camión (GET /preboletas/{id}): Admin, su comprador o el basculista de la unidad. Más estricto que detalle_visible."
+          },
           "recepcion_id": {
             "anyOf": [
               {
@@ -6209,6 +6248,7 @@
           "inicio_operacion_at",
           "ocupado_at",
           "detalle_visible",
+          "preboleta_visible",
           "recepcion_id",
           "preboleta_id",
           "folio",
@@ -6478,20 +6518,33 @@
       "Canales": {
         "properties": {
           "correo": {
-            "type": "boolean",
-            "title": "Correo"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correo",
+            "description": "Vacío = no cambia."
           },
           "push": {
-            "type": "boolean",
-            "title": "Push"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Push",
+            "description": "Vacío = no cambia."
           }
         },
         "type": "object",
-        "required": [
-          "correo",
-          "push"
-        ],
-        "title": "Canales"
+        "title": "Canales",
+        "description": "Solo cambia el canal que se manda: así dos casillas marcadas seguidas no se pisan. Al menos uno."
       },
       "CandidataConciliacion": {
         "properties": {

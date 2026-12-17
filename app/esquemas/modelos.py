@@ -501,6 +501,10 @@ class Bascula(BaseModel):
     inicio_operacion_at: datetime | None
     ocupado_at: datetime | None
     detalle_visible: bool
+    preboleta_visible: bool = Field(
+        description="Puede abrir la preboleta del camión (GET /preboletas/{id}): Admin, su comprador o el "
+        "basculista de la unidad. Más estricto que detalle_visible."
+    )
     recepcion_id: int | None
     preboleta_id: int | None
     folio: str | None
@@ -738,8 +742,10 @@ class ColaboradorAdmin(ColaboradorBreve):
 
 
 class Canales(BaseModel):
-    correo: bool
-    push: bool
+    """Solo cambia el canal que se manda: así dos casillas marcadas seguidas no se pisan. Al menos uno."""
+
+    correo: bool | None = Field(default=None, description="Vacío = no cambia.")
+    push: bool | None = Field(default=None, description="Vacío = no cambia.")
 
 
 # ----------------------------------------------------------------------

@@ -211,12 +211,21 @@ def cambiar_permiso(
         op.evento("colaborador.actualizado", destinatario_id=colaborador_id, unidad_negocio_id=unidad_negocio_id)
 
 
-def cambiar_canales(op: Operacion, usuario: Usuario, colaborador_id: int, correo: bool, push: bool) -> None:
-    """Canales extra de aviso. `app` (la campana) lo tienen todos."""
+def cambiar_canales(
+    op: Operacion, usuario: Usuario, colaborador_id: int, correo: bool | None, push: bool | None
+) -> None:
+    """
+    Canales extra de aviso. `app` (la campana) lo tienen todos. Solo se toca el canal que viene
+    (None = no cambia): cada canal se guarda por separado, sin leer el estado del otro.
+    """
     if not usuario.es_admin:
         raise AccesoDenegado("Solo un Admin define canales.")
+    if correo is None and push is None:
+        raise SolicitudInvalida("Indica qué canal cambiar: correo o push.")
     _validar_colaborador(op.con, colaborador_id)
     for canal, activo in (("correo", correo), ("push", push)):
+        if activo is None:
+            continue
         if activo:
             op.con.execute(
                 "INSERT INTO preboletas.canales_colaborador (colaborador_id, canal, definido_por_id) "
