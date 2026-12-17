@@ -51,11 +51,17 @@ def listar(
     desde: date | None = None,
     hasta: date | None = None,
     estados: list[str] = Query(default=[]),
+    atrasadas: bool = Query(
+        default=False,
+        description="true = solo las atrasadas (fecha de llegada pasada y sin cerrar; "
+        "la misma regla del campo `atrasada`). Cuenta como filtro.",
+    ),
     limite: int = Query(default=100, ge=1, le=500),
 ) -> ListaPreboletas:
     """
     Sin filtros (aparte de la unidad): las programadas para hoy más las atrasadas de días anteriores.
-    Con filtros: las más recientes que los cumplan, hasta `limite`.
+    Con filtros: las más recientes que los cumplan, hasta `limite`. `atrasadas=true` deja solo las atrasadas
+    y se combina con los demás filtros.
     Admin ve todas; Comprador, las suyas; Basculista, las de su unidad.
     """
     f = preboletas.Filtros(
@@ -65,6 +71,7 @@ def listar(
         desde=desde,
         hasta=hasta,
         estados=tuple(estados),
+        atrasadas=atrasadas,
         limite=limite,
     )
     with servicios.bd.transaccion() as con:

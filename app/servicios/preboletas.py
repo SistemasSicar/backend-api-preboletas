@@ -96,17 +96,24 @@ class Filtros:
     desde: date | None = None
     hasta: date | None = None
     estados: tuple[str, ...] = ()
+    atrasadas: bool = False
     limite: int = 100
 
     @property
     def sin_filtros(self) -> bool:
         """Sin filtros = las programadas para hoy más las atrasadas (la unidad no cuenta como filtro)."""
-        return not (self.comprador_id or self.proveedor_cuenta or self.desde or self.hasta or self.estados)
+        return not (
+            self.comprador_id or self.proveedor_cuenta or self.desde or self.hasta or self.estados or self.atrasadas
+        )
 
 
-_SELECT_LISTA = """
+# Regla única de «atrasada» (alias v = v_preboletas): su fecha de llegada ya pasó y sigue abierta.
+# La usan el campo `atrasada` de la lista y del detalle, la lista por omisión y el filtro `atrasadas`.
+ATRASADA_SQL = "(v.fecha_llegada < core.hoy() AND v.cerrada_at IS NULL)"
+
+_SELECT_LISTA = f"""
     SELECT v.*, u.nombre AS unidad, COALESCE(c.nombre, c.correo) AS comprador, tc.nombre AS tipo_caja,
-           (v.fecha_llegada < core.hoy() AND v.cerrada_at IS NULL) AS atrasada, tpe.clave AS tipo_pago_clave
+           {ATRASADA_SQL} AS atrasada, tpe.clave AS tipo_pago_clave
       FROM preboletas.v_preboletas v
       JOIN core.unidades_negocio u ON u.id = v.unidad_negocio_id
       JOIN core.colaboradores c ON c.id = v.comprador_id
@@ -126,7 +133,7 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
     # Siempre de la más reciente a la más antigua: primero las de hoy (la recién creada arriba), luego las atrasadas.
     orden = "v.fecha_llegada DESC, v.id DESC"
     if f.sin_filtros:
-        condiciones.append("(v.fecha_llegada = core.hoy() OR (v.fecha_llegada < core.hoy() AND v.cerrada_at IS NULL))")
+        condiciones.append(f"(v.fecha_llegada = core.hoy() OR {ATRASADA_SQL})")
     else:
         if f.comprador_id is not None:
             condiciones.append("v.comprador_id = %s")
@@ -143,6 +150,8 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
         if f.estados:
             condiciones.append("v.estado = ANY(%s)")
             params.append(list(f.estados))
+        if f.atrasadas:
+            condiciones.append(ATRASADA_SQL)
     where = " AND ".join(condiciones)
     total = con.execute(f"SELECT count(*) AS n FROM preboletas.v_preboletas v WHERE {where}", params).fetchone()
     filas = con.execute(f"{_SELECT_LISTA} WHERE {where} ORDER BY {orden} LIMIT %s", [*params, f.limite]).fetchall()
@@ -183,9 +192,9 @@ def _contar_propuestas_visibles(con: Conexion, usuario: Usuario, elementos: list
 def detalle(con: Conexion, cfg: Configuracion, usuario: Usuario, preboleta_id: int) -> dict[str, Any]:
     cargar_visible(con, usuario, preboleta_id)
     pb = con.execute(
-        """
+        f"""
         SELECT v.*, u.nombre AS unidad, COALESCE(c.nombre, c.correo) AS comprador, tc.nombre AS tipo_caja,
-               (v.fecha_llegada < core.hoy() AND v.cerrada_at IS NULL) AS atrasada,
+               {ATRASADA_SQL} AS atrasada,
                pd.tipo_pago_id AS tipo_pago_dia_id, tpd.nombre AS tipo_pago_dia,
                COALESCE(cp.nombre, cp.correo) AS creado_por, COALESCE(cc.nombre, cc.correo) AS cerrada_por,
                up.nombre AS proveedor_unidad, tpe.clave AS tipo_pago_clave

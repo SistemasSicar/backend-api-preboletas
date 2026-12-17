@@ -249,6 +249,40 @@ def test_lista_por_omision_es_hoy_mas_atrasadas(esc: Escenario) -> None:
     assert [p["id"] for p in filtrada["elementos"]] == [manana["id"]]
 
 
+def test_filtro_solo_atrasadas(esc: Escenario) -> None:
+    """atrasadas=true filtra en la base (respeta el límite) con la misma regla del campo `atrasada`."""
+    vieja = _atrasada(esc)
+    otra = esc.crear_preboleta(esc.admin, comprador_id=esc.comprador["id"], fecha_llegada="2020-06-01")
+    cerrada = _atrasada(esc)
+    r = esc.e.cliente.post(
+        f"/preboletas/{cerrada['id']}/cierre-manual", json={"observacion": "No vino"}, headers=esc.comprador["h"]
+    )
+    assert r.status_code == 200, r.text
+    esc.crear_preboleta()  # hoy: no es atrasada
+    esc.crear_preboleta(fecha_llegada="2099-01-01")  # futura: tampoco
+
+    def lista(**params: Any) -> dict[str, Any]:
+        r = esc.e.cliente.get("/preboletas", params=params, headers=esc.comprador["h"])
+        assert r.status_code == 200, r.text
+        resultado: dict[str, Any] = r.json()
+        return resultado
+
+    solo = lista(atrasadas="true")
+    assert [p["id"] for p in solo["elementos"]] == [otra["id"], vieja["id"]]  # la cerrada no cuenta
+    assert all(p["atrasada"] for p in solo["elementos"])
+    assert solo["total"] == 2 and not solo["sin_filtros"]
+    # El límite se aplica después del filtro: total sigue siendo 2.
+    uno = lista(atrasadas="true", limite=1)
+    assert [p["id"] for p in uno["elementos"]] == [otra["id"]] and uno["total"] == 2
+    # Se combina con los demás filtros.
+    assert [p["id"] for p in lista(atrasadas="true", desde="2020-03-01")["elementos"]] == [otra["id"]]
+    # false = como si no viniera: la lista por omisión (hoy más atrasadas).
+    assert lista(atrasadas="false")["sin_filtros"]
+    # Otro comprador no ve las ajenas, ni con el filtro.
+    r = esc.e.cliente.get("/preboletas", params={"atrasadas": "true"}, headers=esc.comprador2["h"])
+    assert r.json()["total"] == 0
+
+
 def test_lista_por_omision_mas_recientes_primero(esc: Escenario) -> None:
     """La recién creada sale arriba; las atrasadas, al final."""
     atrasada = _atrasada(esc)

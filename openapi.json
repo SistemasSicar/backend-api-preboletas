@@ -1442,7 +1442,7 @@
           "Preboletas y báscula"
         ],
         "summary": "Preboletas visibles para tu rol",
-        "description": "Sin filtros (aparte de la unidad): las programadas para hoy más las atrasadas de días anteriores.\nCon filtros: las más recientes que los cumplan, hasta `limite`.\nAdmin ve todas; Comprador, las suyas; Basculista, las de su unidad.",
+        "description": "Sin filtros (aparte de la unidad): las programadas para hoy más las atrasadas de días anteriores.\nCon filtros: las más recientes que los cumplan, hasta `limite`. `atrasadas=true` deja solo las atrasadas\ny se combina con los demás filtros.\nAdmin ve todas; Comprador, las suyas; Basculista, las de su unidad.",
         "operationId": "listar_preboletas_get",
         "security": [
           {
@@ -1544,6 +1544,18 @@
               "default": [],
               "title": "Estados"
             }
+          },
+          {
+            "name": "atrasadas",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true = solo las atrasadas (fecha de llegada pasada y sin cerrar; la misma regla del campo `atrasada`). Cuenta como filtro.",
+              "default": false,
+              "title": "Atrasadas"
+            },
+            "description": "true = solo las atrasadas (fecha de llegada pasada y sin cerrar; la misma regla del campo `atrasada`). Cuenta como filtro."
           },
           {
             "name": "limite",
