@@ -242,7 +242,8 @@ def basculas(con: Conexion, usuario: Usuario) -> list[dict[str, Any]]:
     """
     Estado de la báscula de cada unidad. El detalle del camión (preboleta, proveedor, cajas) solo
     lo ve quien tiene que ver con él: Admin, basculista de la unidad, el comprador dueño, o
-    cualquiera si hay una incidencia en esa carga.
+    cualquiera si hay una incidencia en esa carga. `preboleta_visible` dice si además puede abrir
+    la preboleta (Admin, su comprador o el basculista de la unidad).
     """
     filas = con.execute(
         """
@@ -274,6 +275,13 @@ def basculas(con: Conexion, usuario: Usuario) -> list[dict[str, Any]]:
             or d["incidencia_id"] is not None
         )
         d["detalle_visible"] = visible
+        # Si puede abrir el detalle (GET /preboletas/{id}): la misma regla que la visibilidad de la preboleta.
+        # Es más estricta que detalle_visible, que también vale para cualquiera si la carga tiene incidencia.
+        d["preboleta_visible"] = bool(
+            ocupado
+            and d["preboleta_id"] is not None
+            and usuario.puede_ver_preboleta(d["comprador_id"], d["unidad_negocio_id"])
+        )
         d["folio"] = folio(d["preboleta_id"]) if visible and d["preboleta_id"] else None
         if not visible:
             for campo in ("recepcion_id", "preboleta_id", "proveedor_cuenta", "proveedor_nombre", "cajas_declaradas"):

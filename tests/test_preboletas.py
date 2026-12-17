@@ -216,6 +216,32 @@ def test_entrada_ocupa_la_bascula(esc: Escenario) -> None:
     assert rec > 0
 
 
+def test_bascula_preboleta_visible_por_rol(esc: Escenario) -> None:
+    """
+    preboleta_visible = puede abrir el detalle (Admin, su comprador, basculista de la unidad). Con incidencia en
+    la carga, otro comprador ve el camión (detalle_visible) pero no puede abrir la preboleta.
+    """
+    pb = esc.crear_preboleta()
+
+    def yuc(quien: dict[str, Any]) -> dict[str, Any]:
+        basculas = {b["unidad_negocio_id"]: b for b in esc.e.cliente.get("/basculas", headers=quien["h"]).json()}
+        resultado: dict[str, Any] = basculas[YUC]
+        return resultado
+
+    assert yuc(esc.admin)["preboleta_visible"] is False  # LIBRE
+    esc.entrada(pb["id"], 150)  # sobre-entrega (máximo 110): incidencia en la carga
+    for quien in (esc.admin, esc.comprador, esc.basculista):
+        b = yuc(quien)
+        assert b["preboleta_visible"] is True and b["preboleta_id"] == pb["id"]
+        assert esc.e.cliente.get(f"/preboletas/{pb['id']}", headers=quien["h"]).status_code == 200
+    otro = yuc(esc.comprador2)
+    assert otro["incidencia_id"] is not None
+    assert otro["detalle_visible"] is True  # sin cambio en este lote
+    assert otro["preboleta_visible"] is False
+    assert esc.e.cliente.get(f"/preboletas/{pb['id']}", headers=esc.comprador2["h"]).status_code == 404
+    assert yuc(esc.basculista_tec)["preboleta_visible"] is False
+
+
 def test_basculista_de_otra_unidad_no_opera(esc: Escenario) -> None:
     pb = esc.crear_preboleta()
     r = esc.e.cliente.post(f"/preboletas/{pb['id']}/recepciones", json={"cajas": 5}, headers=esc.basculista_tec["h"])
