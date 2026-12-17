@@ -76,12 +76,21 @@ def listar(
     response_model=PreboletaCreada,
     status_code=status.HTTP_201_CREATED,
     summary="Crear una preboleta (Comprador o Admin)",
+    responses={
+        400: {
+            "model": RespuestaError,
+            "description": "validacion, caja_no_permitida, sin_tolerancia, fecha_pasada, comprador_es_admin "
+            "(un Admin no asigna la preboleta a otro Admin) o comprador_no_valido (no tiene el rol Comprador).",
+        },
+    },
 )
 def crear(datos: NuevaPreboleta, usuario: UsuarioActual, servicios: ServiciosDep) -> PreboletaCreada:
     """
     Valida en Dataverse el proveedor y la fruta (si Dataverse no responde: 503 y no se guarda),
     la caja permitida para la fruta y que exista tolerancia en la unidad. Si el precio o el tipo de
     pago difieren del precio del día, crea una propuesta que requiere autorización.
+    `comprador_id` (solo Admin): vacío o el propio = el Admin; otra persona, solo si tiene el rol Comprador
+    y no el rol Admin (aunque tenga los dos).
     """
     if not (usuario.es_comprador or usuario.es_admin):
         raise AccesoDenegado("Solo compradores y Admin crean preboletas.")
@@ -181,8 +190,19 @@ def cierre_manual(preboleta_id: int, datos: CierreManual, usuario: UsuarioActual
     return Ok()
 
 
-@router.patch("/preboletas/{preboleta_id}/comprador", response_model=Ok, summary="Cambiar el comprador (Admin)")
+@router.patch(
+    "/preboletas/{preboleta_id}/comprador",
+    response_model=Ok,
+    summary="Cambiar el comprador (Admin)",
+    responses={
+        400: {
+            "model": RespuestaError,
+            "description": "comprador_es_admin (un Admin no asigna la preboleta a otro Admin) o comprador_no_valido.",
+        },
+    },
+)
 def comprador(preboleta_id: int, datos: CambioComprador, usuario: UsuarioActual, servicios: ServiciosDep) -> Ok:
+    """El nuevo comprador: el propio Admin, o alguien con el rol Comprador y sin el rol Admin."""
     en_transaccion(
         servicios, usuario, lambda op: preboletas.cambiar_comprador(op, usuario, preboleta_id, datos.comprador_id)
     )

@@ -125,6 +125,66 @@ def test_basculista_no_crea_y_comprador_no_crea_para_otro(esc: Escenario) -> Non
     assert esc.detalle(pb["id"])["preboleta"]["comprador_id"] == esc.comprador2["id"]
 
 
+def test_admin_no_asigna_a_otro_admin(esc: Escenario) -> None:
+    """Un Admin puede ser comprador de su preboleta, pero no asignarla a otro Admin (aunque también sea Comprador)."""
+    otro_admin = esc.e.colaborador("Sofia Admin", ["Admin"])
+    admin_y_comprador = esc.e.colaborador("Raul Doble", ["Admin", "Comprador"])
+    sin_rol_comprador = esc.basculista
+    datos = {
+        "proveedor_cuenta": "MP2520",
+        "producto_codigo": LIMON,
+        "unidad_negocio_id": YUC,
+        "tipo_caja_id": esc.caja_id,
+        "tipo_negociacion": "cajas",
+        "cantidad": 10,
+    }
+    for destino, codigo in (
+        (otro_admin, "comprador_es_admin"),
+        (admin_y_comprador, "comprador_es_admin"),
+        (sin_rol_comprador, "comprador_no_valido"),
+    ):
+        r = esc.e.cliente.post("/preboletas", json={**datos, "comprador_id": destino["id"]}, headers=esc.admin["h"])
+        assert r.status_code == 400 and r.json()["codigo"] == codigo, r.text
+        if codigo == "comprador_es_admin":
+            assert r.json()["mensaje"] == "Un Admin no puede asignar la preboleta a otro Admin. Elige un comprador."
+    assert esc.e.uno("SELECT count(*) AS n FROM preboletas.preboletas")["n"] == 0
+    # A un Comprador, a sí mismo (explícito o vacío): sí.
+    assert (
+        esc.detalle(esc.crear_preboleta(esc.admin, comprador_id=esc.comprador["id"])["id"])["preboleta"]["comprador_id"]
+        == esc.comprador["id"]
+    )
+    for cambios in ({"comprador_id": esc.admin["id"]}, {}):
+        pb = esc.crear_preboleta(esc.admin, **cambios)
+        assert esc.detalle(pb["id"])["preboleta"]["comprador_id"] == esc.admin["id"]
+    # Quien tiene los dos roles sí se asigna a sí mismo.
+    pb = esc.crear_preboleta(admin_y_comprador, comprador_id=admin_y_comprador["id"])
+    assert esc.detalle(pb["id"])["preboleta"]["comprador_id"] == admin_y_comprador["id"]
+
+
+def test_cambiar_comprador_no_acepta_admin(esc: Escenario) -> None:
+    otro_admin = esc.e.colaborador("Sofia Admin", ["Admin"])
+    admin_y_comprador = esc.e.colaborador("Raul Doble", ["Admin", "Comprador"])
+    pb = esc.crear_preboleta()
+    ruta = f"/preboletas/{pb['id']}/comprador"
+    for destino, codigo in (
+        (otro_admin, "comprador_es_admin"),
+        (admin_y_comprador, "comprador_es_admin"),
+        (esc.basculista, "comprador_no_valido"),
+    ):
+        r = esc.e.cliente.patch(ruta, json={"comprador_id": destino["id"]}, headers=esc.admin["h"])
+        assert r.status_code == 400 and r.json()["codigo"] == codigo, r.text
+    assert esc.detalle(pb["id"])["preboleta"]["comprador_id"] == esc.comprador["id"]
+    # A otro Comprador y al propio Admin: sí.
+    r = esc.e.cliente.patch(ruta, json={"comprador_id": esc.comprador2["id"]}, headers=esc.admin["h"])
+    assert r.status_code == 200, r.text
+    r = esc.e.cliente.patch(ruta, json={"comprador_id": esc.admin["id"]}, headers=esc.admin["h"])
+    assert r.status_code == 200, r.text
+    assert esc.detalle(pb["id"])["preboleta"]["comprador_id"] == esc.admin["id"]
+    # Solo un Admin cambia el comprador.
+    r = esc.e.cliente.patch(ruta, json={"comprador_id": esc.comprador["id"]}, headers=esc.comprador["h"])
+    assert r.status_code in (403, 404)
+
+
 # ----------------------------------------------------------------------
 # Precio al crear
 # ----------------------------------------------------------------------
