@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.errores import ErrorServicioExterno
 from tests.conftest import YUC, Escenario
 
 
@@ -77,3 +78,14 @@ def test_core_caido(esc: Escenario) -> None:
     r = esc.e.cliente.post(_url(rec), headers=esc.basculista["h"])
     assert r.status_code == 503
     assert r.json()["codigo"] == "core_no_disponible"
+
+
+def test_falla_de_core_responde_502_con_su_mensaje(esc: Escenario) -> None:
+    pb, rec, _, folio = _carga_ligada(esc)
+    mensaje = f"No se pudo actualizar la boleta {folio}. Avisa a Sistemas."
+    esc.e.core.error_actualizar = ErrorServicioExterno(mensaje, codigo="core_error")
+    r = esc.e.cliente.post(_url(rec), headers=esc.basculista["h"])
+    assert r.status_code == 502
+    assert (r.json()["codigo"], r.json()["mensaje"]) == ("core_error", mensaje)
+    # Sin la boleta de CoreAPI no se toca nada: la carga sigue igual.
+    assert esc.detalle(pb["id"])["preboleta"]["estado"] == "en_proceso"
