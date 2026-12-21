@@ -243,6 +243,28 @@ tests/               pytest contra PostgreSQL temporal
     `tipo_negociacion`, `cantidad_preboleta`, `caja_preboleta`, `fecha_preboleta`, y `precio_preboleta` si el cambio
     de fecha movió el precio o el tipo de pago vigentes. Sin cambios reales: 200 sin movimientos.
   - El detalle trae `acciones.editar` (dueño o Admin, y `pendiente`) y al guardar sale `preboleta.actualizada`.
+- **Listas que se cortan: `X-Total-Count`.** `GET /incidencias`, `GET /propuestas`, `GET /notificaciones` y
+  `GET /notificaciones/envios` aceptan `limite` y `desplazamiento` (opcionales) y responden el total que cumple los
+  filtros en el encabezado `X-Total-Count`. El cuerpo sigue siendo la misma lista y los topes por omisión no
+  cambian (300, 300, 50 y 100), así que la app móvil no se entera.
+- **Incidencias de cantidad** (`GET /incidencias`): filtros opcionales `desde` y `hasta` (días de México, por
+  fecha de creación), `unidad_negocio_id`, `comprador_id`, `tipos[]` (`sobre_entrega`, `faltante`, `cierre_manual`)
+  y `proveedor` (nombre o cuenta, «contiene»; `%`, `_` y `\` se buscan como texto). **Las fechas no esconden las
+  pendientes:** solo filtran las resueltas, registradas o canceladas, así la lista y el globito de la pestaña
+  coinciden. Cada fila trae `puede_resolver`. `GET /incidencias/{id}` da una sola (compradores y Admin; 404 si es de
+  conciliación) con `creado_por` (quien originó el movimiento, o «Sistema») y cómo va hoy su preboleta
+  (`cajas_acumuladas_actual`, `estado_preboleta`).
+- **Conciliación:** `GET /conciliaciones?proveedor=` filtra pendientes y resueltas por nombre o cuenta del
+  proveedor de la boleta. Las sugerencias del detalle (`preboletas`, cada una con `motivo`) son: la que esperaba el
+  motor (`esperada`), luego las no terminadas del proveedor de la boleta en su unidad, hasta 10 (`abierta`); si no
+  tiene abiertas, sus 2 más recientes (`reciente`). Las demás se buscan (`busqueda`).
+- **Marcar avisos leídos** (`POST /notificaciones/leidas`): `ids` (esos), `hasta_id` (todos los míos sin leer con id
+  menor o igual: el panel manda el más nuevo que se vio, así se marcan también los que no cabían en la lista) o
+  ninguno (todos). `ids` y `hasta_id` juntos: 400.
+- **Configuración incompleta** (`GET /configuracion/incompleta`, solo Admin, 403 `sin_permiso`): por unidad, las
+  frutas MP de D365 sin tolerancia o sin ninguna caja activa permitida para la fruta y en la unidad (lo que haría
+  fallar la creación de una preboleta). Si Dataverse no responde, revisa solo las frutas que la base ya conoce
+  (`dataverse_disponible: false`).
 - **Bitácora:** cada acción deja un `movimiento`, con quién la hizo o "Sistema". Los avisos de tiempo real salen con `pg_notify` en la misma transacción, así nunca se avisa algo que se revirtió.
 - **Orden de candados:** siempre báscula → carga → preboleta. Así ni el motor ni las peticiones se bloquean entre sí.
 - **Correcciones al prototipo** (acordadas en el plan):
