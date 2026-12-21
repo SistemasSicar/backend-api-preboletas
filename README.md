@@ -247,6 +247,24 @@ tests/               pytest contra PostgreSQL temporal
   `GET /notificaciones/envios` aceptan `limite` y `desplazamiento` (opcionales) y responden el total que cumple los
   filtros en el encabezado `X-Total-Count`. El cuerpo sigue siendo la misma lista y los topes por omisión no
   cambian (300, 300, 50 y 100), así que la app móvil no se entera.
+- **Filtros de la lista** (`GET /preboletas`), todos opcionales y combinables: `folio` (`PB-0012`, `pb 12` o `12`,
+  exacto; si no es un folio, 400), `proveedor` (nombre o cuenta, «contiene»), `proveedor_cuenta` (exacta, la de
+  siempre), `producto_codigo`, `comprador_id`, `unidad_negocio_id`, `estados[]`, `atrasadas`, y `desde`/`hasta`, que
+  aplican a `tipo_fecha`: `llegada` (la programada, por omisión) o `creacion` (día de México). Ni la unidad ni
+  `tipo_fecha` solos cuentan como filtro. `primera_carga_at` es la llegada real (primera entrada no cancelada).
+  `GET /preboletas/frutas` da las frutas de las preboletas visibles, para el filtro, sin consultar Dataverse.
+- **Exportar a Excel** (`GET /preboletas/exportar`): los mismos filtros, visibilidad y orden de la lista, sin `limite`.
+  - Tope: 10,000 filas. Si hay más, 400 `demasiadas_filas`: nunca se corta en silencio.
+  - Los totales en dinero solo van para Admin y Comprador; quien es Comprador y Basculista, solo en las suyas.
+  - Lo genera `XlsxWriter` (en `requirements.txt`). **Al desplegar, corre `pip install -r requirements.txt` antes de
+    reiniciar:** sin la librería la API no arranca.
+  - No deja movimiento en la bitácora: quién exportó y cuántas filas quedan en el log.
+- **Boletas de D365** (`GET /boletas`, `X-Total-Count`): filtros `desde`/`hasta` (día de México de la 1ra pesada; sin
+  ella, creación en D365 o recepción), `unidad_negocio_id` y `proveedor` («contiene»).
+  - **Quién ve cuáles:** Admin, todas; Basculista, las de su unidad; Comprador, las de su unidad y las ligadas a sus
+    preboletas en cualquier unidad. Si la preboleta ligada no es visible para quien consulta, no se dice cuál es.
+  - `vinculo`: `ligada`, `por_conciliar`, `no_relacionada` (conciliación descartada), `fuera_de_operacion` (unidad sin
+    fecha de implementación o 1ra pesada anterior) o `sin_vincular`.
 - **Incidencias de cantidad** (`GET /incidencias`): filtros opcionales `desde` y `hasta` (días de México, por
   fecha de creación), `unidad_negocio_id`, `comprador_id`, `tipos[]` (`sobre_entrega`, `faltante`, `cierre_manual`)
   y `proveedor` (nombre o cuenta, «contiene»; `%`, `_` y `\` se buscan como texto). **Las fechas no esconden las

@@ -1451,6 +1451,18 @@
         ],
         "parameters": [
           {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limite"
+            }
+          },
+          {
             "name": "unidad_negocio_id",
             "in": "query",
             "required": false,
@@ -1558,16 +1570,77 @@
             "description": "true = solo las atrasadas (fecha de llegada pasada y sin cerrar; la misma regla del campo `atrasada`). Cuenta como filtro."
           },
           {
-            "name": "limite",
+            "name": "folio",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "integer",
-              "maximum": 500,
-              "minimum": 1,
-              "default": 100,
-              "title": "Limite"
-            }
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 20
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`PB-0012`, `pb 12` o `12` (exacto). Si no es un folio: 400.",
+              "title": "Folio"
+            },
+            "description": "`PB-0012`, `pb 12` o `12` (exacto). Si no es un folio: 400."
+          },
+          {
+            "name": "proveedor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Nombre o cuenta (contiene).",
+              "title": "Proveedor"
+            },
+            "description": "Nombre o cuenta (contiene)."
+          },
+          {
+            "name": "producto_codigo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Fruta (número de artículo).",
+              "title": "Producto Codigo"
+            },
+            "description": "Fruta (número de artículo)."
+          },
+          {
+            "name": "tipo_fecha",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "llegada",
+                "creacion"
+              ],
+              "type": "string",
+              "description": "A qué fecha aplican `desde` y `hasta`: la programada (`fecha_llegada`) o el día de México en que se creó. Sola no cuenta como filtro.",
+              "default": "llegada",
+              "title": "Tipo Fecha"
+            },
+            "description": "A qué fecha aplican `desde` y `hasta`: la programada (`fecha_llegada`) o el día de México en que se creó. Sola no cuenta como filtro."
           }
         ],
         "responses": {
@@ -1708,6 +1781,347 @@
           },
           "400": {
             "description": "validacion, caja_no_permitida, sin_tolerancia, fecha_pasada, comprador_es_admin (un Admin no asigna la preboleta a otro Admin) o comprador_no_valido (no tiene el rol Comprador).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/preboletas/frutas": {
+      "get": {
+        "tags": [
+          "Preboletas y báscula"
+        ],
+        "summary": "Frutas de tus preboletas (para filtrar)",
+        "description": "Las frutas distintas de las preboletas que puedes ver, con su nombre más reciente. No consulta Dataverse.",
+        "operationId": "frutas_preboletas_frutas_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FrutaD365"
+                  },
+                  "type": "array",
+                  "title": "Response Frutas Preboletas Frutas Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, vencido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin el rol o el permiso necesario.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe o no es visible para tu rol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/preboletas/exportar": {
+      "get": {
+        "tags": [
+          "Preboletas y báscula"
+        ],
+        "summary": "Exportar a Excel las preboletas que cumplen los filtros",
+        "description": "Los mismos filtros, visibilidad y orden que `GET /preboletas`, sin `limite`: van TODAS las que cumplen.\nLos totales en dinero solo van para Admin y Comprador (quien además es basculista, solo en las suyas).",
+        "operationId": "exportar_preboletas_exportar_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "unidad_negocio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unidad Negocio Id"
+            }
+          },
+          {
+            "name": "comprador_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Comprador Id"
+            }
+          },
+          {
+            "name": "proveedor_cuenta",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Proveedor Cuenta"
+            }
+          },
+          {
+            "name": "desde",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Desde"
+            }
+          },
+          {
+            "name": "hasta",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hasta"
+            }
+          },
+          {
+            "name": "estados",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "default": [],
+              "title": "Estados"
+            }
+          },
+          {
+            "name": "atrasadas",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true = solo las atrasadas (fecha de llegada pasada y sin cerrar; la misma regla del campo `atrasada`). Cuenta como filtro.",
+              "default": false,
+              "title": "Atrasadas"
+            },
+            "description": "true = solo las atrasadas (fecha de llegada pasada y sin cerrar; la misma regla del campo `atrasada`). Cuenta como filtro."
+          },
+          {
+            "name": "folio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 20
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`PB-0012`, `pb 12` o `12` (exacto). Si no es un folio: 400.",
+              "title": "Folio"
+            },
+            "description": "`PB-0012`, `pb 12` o `12` (exacto). Si no es un folio: 400."
+          },
+          {
+            "name": "proveedor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Nombre o cuenta (contiene).",
+              "title": "Proveedor"
+            },
+            "description": "Nombre o cuenta (contiene)."
+          },
+          {
+            "name": "producto_codigo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Fruta (número de artículo).",
+              "title": "Producto Codigo"
+            },
+            "description": "Fruta (número de artículo)."
+          },
+          {
+            "name": "tipo_fecha",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "llegada",
+                "creacion"
+              ],
+              "type": "string",
+              "description": "A qué fecha aplican `desde` y `hasta`: la programada (`fecha_llegada`) o el día de México en que se creó. Sola no cuenta como filtro.",
+              "default": "llegada",
+              "title": "Tipo Fecha"
+            },
+            "description": "A qué fecha aplican `desde` y `hasta`: la programada (`fecha_llegada`) o el día de México en que se creó. Sola no cuenta como filtro."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Archivo .xlsx con una fila por preboleta.",
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, vencido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin el rol o el permiso necesario.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe o no es visible para tu rol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Filtro inválido, o `demasiadas_filas` (más de 10,000).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3052,6 +3466,193 @@
           },
           "409": {
             "description": "El estado actual no lo permite (código explica por qué).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/boletas": {
+      "get": {
+        "tags": [
+          "Boletas"
+        ],
+        "summary": "Boletas de D365 y su vínculo",
+        "description": "Admin ve todas; Basculista, las de su unidad; Comprador, las de su unidad y las ligadas a sus preboletas en\ncualquier unidad. Si la preboleta no es visible para ti, va `vinculo = ligada` sin folio. El total que cumple\nlos filtros viaja en `X-Total-Count`.",
+        "operationId": "listar_boletas_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "desde",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Día de México de la 1ra pesada (sin ella: creación en D365 o, si tampoco, recepción).",
+              "title": "Desde"
+            },
+            "description": "Día de México de la 1ra pesada (sin ella: creación en D365 o, si tampoco, recepción)."
+          },
+          {
+            "name": "hasta",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Día de México, incluido.",
+              "title": "Hasta"
+            },
+            "description": "Día de México, incluido."
+          },
+          {
+            "name": "unidad_negocio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unidad Negocio Id"
+            }
+          },
+          {
+            "name": "proveedor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Nombre o cuenta (contiene).",
+              "title": "Proveedor"
+            },
+            "description": "Nombre o cuenta (contiene)."
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limite"
+            }
+          },
+          {
+            "name": "desplazamiento",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Desplazamiento"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BoletaLista"
+                  },
+                  "title": "Response Listar Boletas Get"
+                }
+              }
+            },
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total de filas que cumplen los filtros, sin `limite` ni `desplazamiento`.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, vencido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin el rol o el permiso necesario.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe o no es visible para tu rol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o servicio externo no disponible; reintentar.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6839,6 +7440,192 @@
         ],
         "title": "BoletaD365"
       },
+      "BoletaLista": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "folio": {
+            "type": "string",
+            "title": "Folio"
+          },
+          "unidad_negocio_id": {
+            "type": "integer",
+            "title": "Unidad Negocio Id"
+          },
+          "unidad": {
+            "type": "string",
+            "title": "Unidad"
+          },
+          "proveedor_cuenta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proveedor Cuenta"
+          },
+          "proveedor_nombre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proveedor Nombre"
+          },
+          "placas": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placas"
+          },
+          "peso_bruto": {
+            "type": "number",
+            "title": "Peso Bruto"
+          },
+          "tara": {
+            "type": "number",
+            "title": "Tara"
+          },
+          "peso_neto": {
+            "type": "number",
+            "title": "Peso Neto"
+          },
+          "estado": {
+            "type": "string",
+            "enum": [
+              "sin_peso",
+              "pendiente_salida",
+              "completada"
+            ],
+            "title": "Estado"
+          },
+          "estado_d365_codigo": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estado D365 Codigo",
+            "description": "mserp_ballotstatus; 200000005 = cancelada."
+          },
+          "primera_pesada_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primera Pesada At"
+          },
+          "segunda_pesada_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segunda Pesada At"
+          },
+          "requiere_revision": {
+            "type": "boolean",
+            "title": "Requiere Revision"
+          },
+          "vinculo": {
+            "type": "string",
+            "enum": [
+              "ligada",
+              "por_conciliar",
+              "no_relacionada",
+              "fuera_de_operacion",
+              "sin_vincular"
+            ],
+            "title": "Vinculo",
+            "description": "ligada; por_conciliar (conciliación pendiente); no_relacionada (conciliación descartada); fuera_de_operacion (unidad sin fecha de implementación o 1ra pesada anterior); sin_vincular."
+          },
+          "preboleta_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preboleta Id",
+            "description": "Solo si puedes ver esa preboleta."
+          },
+          "preboleta_folio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preboleta Folio",
+            "description": "Solo si puedes ver esa preboleta."
+          },
+          "conciliacion_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conciliacion Id",
+            "description": "Con por_conciliar y no_relacionada: `/conciliaciones/{id}`."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "folio",
+          "unidad_negocio_id",
+          "unidad",
+          "proveedor_cuenta",
+          "proveedor_nombre",
+          "placas",
+          "peso_bruto",
+          "tara",
+          "peso_neto",
+          "estado",
+          "estado_d365_codigo",
+          "primera_pesada_at",
+          "segunda_pesada_at",
+          "requiere_revision",
+          "vinculo",
+          "preboleta_id",
+          "preboleta_folio",
+          "conciliacion_id"
+        ],
+        "title": "BoletaLista",
+        "description": "Boleta de D365 con su preboleta o su conciliación, según lo que quien consulta puede ver."
+      },
       "CambioCaja": {
         "properties": {
           "nombre": {
@@ -9592,6 +10379,19 @@
             "format": "date-time",
             "title": "Creado At"
           },
+          "primera_carga_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primera Carga At",
+            "description": "Llegada real: primera entrada a báscula no cancelada. `fecha_llegada` es la programada."
+          },
           "proveedor_unidad_id": {
             "anyOf": [
               {
@@ -9692,18 +10492,6 @@
             "type": "integer",
             "title": "Boletas Completadas"
           },
-          "primera_carga_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Primera Carga At"
-          },
           "kg_negociados_efectivos": {
             "type": "number",
             "title": "Kg Negociados Efectivos"
@@ -9761,6 +10549,7 @@
           "cerrada_at",
           "resultado_cierre",
           "creado_at",
+          "primera_carga_at",
           "proveedor_unidad_id",
           "proveedor_unidad",
           "creado_por",
@@ -9772,7 +10561,6 @@
           "cargas_sin_boleta",
           "boletas_pendientes",
           "boletas_completadas",
-          "primera_carga_at",
           "kg_negociados_efectivos",
           "qr_token",
           "qr_url"
@@ -10110,6 +10898,19 @@
             "type": "string",
             "format": "date-time",
             "title": "Creado At"
+          },
+          "primera_carga_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primera Carga At",
+            "description": "Llegada real: primera entrada a báscula no cancelada. `fecha_llegada` es la programada."
           }
         },
         "type": "object",
@@ -10154,7 +10955,8 @@
           "atrasada",
           "cerrada_at",
           "resultado_cierre",
-          "creado_at"
+          "creado_at",
+          "primera_carga_at"
         ],
         "title": "PreboletaResumen"
       },
