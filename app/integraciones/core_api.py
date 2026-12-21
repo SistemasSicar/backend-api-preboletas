@@ -34,6 +34,8 @@ log = logging.getLogger(__name__)
 
 # Leer la boleta en Dataverse puede tardar varios segundos (tabla virtual de F&O + token).
 TIMEOUT_ACTUALIZAR_BOLETA = 30.0
+# "Actualizar boleta" con CoreAPI mal configurado (llave, CORE_URL): el detalle técnico va solo al log.
+MENSAJE_CONFIGURACION = "No se pudo actualizar la boleta por un problema de configuración. Avisa a Sistemas."
 
 
 class VerificadorAcceso(Protocol):
@@ -116,33 +118,63 @@ class ClienteCoreApi:
         )
 
     def actualizar_boleta(self, folio: str) -> str:
+        """
+        Lo que ve el usuario no es técnico; el detalle (HTTP, código, mensaje de CoreAPI y su X-Request-ID)
+        va solo al log. Los 502/503 `dataverse_*` conservan el mensaje que ya redacta CoreAPI (D6).
+        """
+        ruta = f"/internas/boletas/{quote(folio, safe='')}/actualizar"
         try:
             r = httpx.post(
-                f"{self._cfg.core_url}/internas/boletas/{quote(folio, safe='')}/actualizar",
+                f"{self._cfg.core_url}{ruta}",
                 headers={"X-Api-Key": self._cfg.core_api_key.get_secret_value()},
                 timeout=max(self._cfg.core_timeout_segundos, TIMEOUT_ACTUALIZAR_BOLETA),
             )
         except httpx.HTTPError as exc:
             log.error("CoreAPI no responde al actualizar la boleta %s: %s", folio, exc)
             raise ServicioNoDisponible(
-                "No se pudo actualizar la boleta: CoreAPI no responde.", codigo="core_no_disponible", reintentar_en=5
+                "No se pudo actualizar la boleta: CoreAPI no responde. Inténtalo en un momento.",
+                codigo="core_no_disponible",
+                reintentar_en=5,
             ) from exc
 
         if r.status_code == 200:
             return str(r.json().get("resultado", ""))
-        codigo, mensaje = _codigo(r), _mensaje(r)
-        if r.status_code == 404:
+        codigo, mensaje = _codigo_o_vacio(r), _mensaje(r)
+        rid = r.headers.get("X-Request-ID") or "-"
+        detalle = f"HTTP {r.status_code}, código {codigo or '(ninguno)'}, X-Request-ID {rid}"
+
+        if r.status_code == 404 and codigo == "boleta_no_encontrada":
             raise NoEncontrado(f"La boleta {folio} no existe en D365.", codigo="boleta_no_encontrada")
-        if r.status_code == 503:
-            # Dataverse no responde o CoreAPI no lo tiene configurado: se transmite el motivo.
-            raise ServicioNoDisponible(mensaje or "D365 no responde.", codigo=codigo, reintentar_en=5)
-        if r.status_code in (401, 403):
-            log.error("CoreAPI rechazó la llave al actualizar la boleta: HTTP %s %s", r.status_code, codigo)
-            raise ErrorServicioExterno(
-                f"CoreAPI rechazó la llave ({codigo}). Revisa CORE_API_KEY.", codigo="core_configuracion"
+        if r.status_code == 404:
+            # Un 404 sin código no es de CoreAPI: la ruta no existe ahí (CORE_URL apunta a otro lado o a uno viejo).
+            log.error(
+                "CoreAPI respondió 404 sin código al actualizar la boleta %s (POST %s): revisa CORE_URL (%s).",
+                folio,
+                ruta,
+                detalle,
             )
-        log.error("CoreAPI no pudo actualizar la boleta %s: HTTP %s %s %s", folio, r.status_code, codigo, mensaje)
-        raise ErrorServicioExterno(mensaje or f"CoreAPI respondió HTTP {r.status_code}.", codigo=codigo)
+            raise ErrorServicioExterno(MENSAJE_CONFIGURACION, codigo="core_configuracion")
+        if r.status_code in (401, 403):
+            log.error("CoreAPI rechazó la llave al actualizar la boleta %s: revisa CORE_API_KEY (%s).", folio, detalle)
+            raise ErrorServicioExterno(MENSAJE_CONFIGURACION, codigo="core_configuracion")
+        if r.status_code in (400, 409) and codigo:
+            # boleta_inconsistente, recid_duplicado (409) o sitio_desconocido, proveedor_incompleto... (400):
+            # la boleta de D365 trae datos que CoreAPI no puede guardar. No lo resuelve el usuario.
+            log.error("CoreAPI no pudo guardar la boleta %s: %s (%s).", folio, mensaje or "(sin mensaje)", detalle)
+            raise Conflicto(
+                f"D365 trae la boleta {folio} con datos que no se pueden guardar. Avisa a Sistemas.", codigo=codigo
+            )
+        if r.status_code in (502, 503) and codigo.startswith("dataverse_"):
+            log.warning("Dataverse falló al actualizar la boleta %s: %s (%s).", folio, mensaje, detalle)
+            texto = mensaje or "Dynamics 365 (Dataverse) no responde. Inténtalo en un momento."
+            if r.status_code == 503:
+                raise ServicioNoDisponible(texto, codigo=codigo, reintentar_en=5)
+            raise ErrorServicioExterno(texto, codigo=codigo)
+        # 500, otro 5xx sin código dataverse_* (incluido el HTML de un proxy) o cualquier otro estado.
+        log.error(
+            "CoreAPI no pudo actualizar la boleta %s: %s, mensaje %s.", folio, detalle, mensaje or _inicio_texto(r)
+        )
+        raise ErrorServicioExterno(f"No se pudo actualizar la boleta {folio}. Avisa a Sistemas.", codigo="core_error")
 
 
 def _codigo(r: httpx.Response) -> str:
@@ -152,8 +184,24 @@ def _codigo(r: httpx.Response) -> str:
         return str(r.status_code)
 
 
-def _mensaje(r: httpx.Response) -> str:
+def _codigo_o_vacio(r: httpx.Response) -> str:
+    """El `codigo` de CoreAPI, o "" si no lo trae (un 404 de ruta inexistente, el HTML de un proxy...)."""
     try:
-        return str(r.json().get("mensaje", ""))
+        datos = r.json()
     except ValueError:
         return ""
+    return str(datos.get("codigo") or "") if isinstance(datos, dict) else ""
+
+
+def _mensaje(r: httpx.Response) -> str:
+    try:
+        datos = r.json()
+    except ValueError:
+        return ""
+    return str(datos.get("mensaje") or "") if isinstance(datos, dict) else ""
+
+
+def _inicio_texto(r: httpx.Response) -> str:
+    """Los primeros 300 caracteres del cuerpo, para el log (un proxy suele mandar HTML)."""
+    texto = r.text.strip().replace("\n", " ")
+    return texto[:300] or "(vacío)"

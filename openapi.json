@@ -2904,7 +2904,7 @@
             }
           },
           "404": {
-            "description": "La carga no existe, o la boleta no existe en D365.",
+            "description": "La carga no existe, o boleta_no_encontrada en D365.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2914,7 +2914,7 @@
             }
           },
           "503": {
-            "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "description": "core_no_disponible o dataverse_no_disponible; reintentar.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2933,8 +2933,18 @@
               }
             }
           },
+          "409": {
+            "description": "D365 trae la boleta con datos que CoreAPI no puede guardar (boleta_inconsistente, recid_duplicado, sitio_desconocido...).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
           "502": {
-            "description": "CoreAPI o Dataverse rechazaron la consulta (configuración).",
+            "description": "core_configuracion (llave o CORE_URL), core_error (falla de CoreAPI) o dataverse_*.",
             "content": {
               "application/json": {
                 "schema": {

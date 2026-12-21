@@ -121,3 +121,151 @@ def test_un_error_de_core_no_lanza_desde_el_sincronizador(core: CoreFalso, caplo
     # La misma falla, llamada directo, sí lanza: lo que la absorbe es el sincronizador.
     with pytest.raises(ErrorApi):
         _cliente().verificar(IDENTIDAD, TOKEN)
+
+
+# ----------------------------------------------------------------------
+# "Actualizar boleta": mensajes claros para el usuario, detalle técnico solo en el log (B4)
+# ----------------------------------------------------------------------
+FOLIO = "BMP-000040660"
+RID = "rid-core-0001"
+# Nada de esto debe llegar al usuario: es para Sistemas y queda en el log.
+TECNICO = ("CORE_API_KEY", "CORE_URL", "HTTP", "X-Request-ID", RID, "llave", "Revisa", "<html")
+
+
+class CoreBoletaFalso:
+    """CoreAPI ante POST /internas/boletas/{folio}/actualizar: un JSON, un texto (HTML de un proxy) o una excepción."""
+
+    def __init__(
+        self,
+        estado: int = 200,
+        cuerpo: dict[str, Any] | None = None,
+        texto: str | None = None,
+        error: Exception | None = None,
+    ):
+        self.estado, self.cuerpo, self.texto, self.error = estado, cuerpo, texto, error
+        self.urls: list[str] = []
+
+    def post(self, url: str, *, headers: dict[str, str], timeout: float) -> httpx.Response:
+        self.urls.append(url)
+        if self.error is not None:
+            raise self.error
+        peticion = httpx.Request("POST", url)
+        encabezados = {"X-Request-ID": RID}
+        if self.texto is not None:
+            return httpx.Response(self.estado, text=self.texto, headers=encabezados, request=peticion)
+        return httpx.Response(self.estado, json=self.cuerpo or {}, headers=encabezados, request=peticion)
+
+
+def _actualizar(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, falso: CoreBoletaFalso) -> ErrorApi:
+    monkeypatch.setattr(httpx, "post", falso.post)
+    with caplog.at_level(logging.WARNING, logger="app.integraciones.core_api"), pytest.raises(ErrorApi) as exc:
+        _cliente().actualizar_boleta(FOLIO)
+    for palabra in TECNICO:
+        assert palabra not in exc.value.mensaje, (palabra, exc.value.mensaje)
+    return exc.value
+
+
+def _log(caplog: pytest.LogCaptureFixture) -> str:
+    return " ".join(r.getMessage() for r in caplog.records if r.name == "app.integraciones.core_api")
+
+
+def test_actualizar_200_devuelve_el_resultado(monkeypatch: pytest.MonkeyPatch) -> None:
+    falso = CoreBoletaFalso(200, {"resultado": "actualizada", "folio": FOLIO})
+    monkeypatch.setattr(httpx, "post", falso.post)
+    assert _cliente().actualizar_boleta(FOLIO) == "actualizada"
+    (url,) = falso.urls
+    assert url.endswith(f"/internas/boletas/{FOLIO}/actualizar")
+
+
+def test_actualizar_404_boleta_no_encontrada(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    cuerpo = {"codigo": "boleta_no_encontrada", "mensaje": "x"}
+    e = _actualizar(monkeypatch, caplog, CoreBoletaFalso(404, cuerpo))
+    assert (e.estado, e.codigo, e.mensaje) == (404, "boleta_no_encontrada", f"La boleta {FOLIO} no existe en D365.")
+
+
+@pytest.mark.parametrize("respuesta", [{"cuerpo": {"detail": "Not Found"}}, {"texto": "<html>404 Not Found</html>"}])
+def test_actualizar_404_sin_codigo_es_de_configuracion(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, respuesta: dict[str, Any]
+) -> None:
+    e = _actualizar(monkeypatch, caplog, CoreBoletaFalso(404, **respuesta))
+    assert (e.estado, e.codigo) == (502, "core_configuracion")
+    assert e.mensaje == "No se pudo actualizar la boleta por un problema de configuración. Avisa a Sistemas."
+    log = _log(caplog)
+    assert "404 sin código" in log and f"/internas/boletas/{FOLIO}/actualizar" in log and "CORE_URL" in log
+    assert RID in log
+
+
+@pytest.mark.parametrize("estado", [401, 403])
+def test_actualizar_llave_rechazada_es_de_configuracion(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, estado: int
+) -> None:
+    e = _actualizar(monkeypatch, caplog, CoreBoletaFalso(estado, {"codigo": "llave_invalida", "mensaje": "x"}))
+    assert (e.estado, e.codigo) == (502, "core_configuracion")
+    assert "configuración" in e.mensaje
+    log = _log(caplog)
+    assert "CORE_API_KEY" in log and f"HTTP {estado}" in log and "llave_invalida" in log
+
+
+@pytest.mark.parametrize(
+    ("estado", "codigo"),
+    [
+        (409, "boleta_inconsistente"),
+        (409, "recid_duplicado"),
+        (400, "sitio_desconocido"),
+        (400, "proveedor_incompleto"),
+    ],
+)
+def test_actualizar_datos_que_no_se_pueden_guardar(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, estado: int, codigo: str
+) -> None:
+    detalle_core = "La 2da pesada es anterior a la 1ra."
+    e = _actualizar(monkeypatch, caplog, CoreBoletaFalso(estado, {"codigo": codigo, "mensaje": detalle_core}))
+    assert (e.estado, e.codigo) == (409, codigo)
+    assert e.mensaje == f"D365 trae la boleta {FOLIO} con datos que no se pueden guardar. Avisa a Sistemas."
+    log = _log(caplog)
+    assert detalle_core in log and RID in log and codigo in log
+
+
+@pytest.mark.parametrize(
+    "respuesta",
+    [
+        {"estado": 500, "cuerpo": {"codigo": "error_interno", "mensaje": "Ocurrió un error inesperado."}},
+        {"estado": 502, "texto": "<html><body>502 Bad Gateway</body></html>"},
+        {"estado": 503, "cuerpo": {"codigo": "bd_no_disponible", "mensaje": "La base no responde."}},
+    ],
+)
+def test_actualizar_falla_de_core_o_del_proxy(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, respuesta: dict[str, Any]
+) -> None:
+    e = _actualizar(monkeypatch, caplog, CoreBoletaFalso(**respuesta))
+    assert (e.estado, e.codigo) == (502, "core_error")
+    assert e.mensaje == f"No se pudo actualizar la boleta {FOLIO}. Avisa a Sistemas."
+    log = _log(caplog)
+    assert f"HTTP {respuesta['estado']}" in log and RID in log
+
+
+def test_actualizar_502_de_dataverse_conserva_su_mensaje(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    mensaje = "CoreAPI no tiene permiso de leer las boletas en Dynamics 365 (Dataverse). Avisa a Sistemas."
+    cuerpo = {"codigo": "dataverse_sin_permiso", "mensaje": mensaje}
+    e = _actualizar(monkeypatch, caplog, CoreBoletaFalso(502, cuerpo))
+    assert (e.estado, e.codigo, e.mensaje) == (502, "dataverse_sin_permiso", mensaje)
+
+
+def test_actualizar_503_de_dataverse_conserva_su_mensaje(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    mensaje = "Dynamics 365 (Dataverse) no responde. Inténtalo en un momento."
+    cuerpo = {"codigo": "dataverse_no_disponible", "mensaje": mensaje}
+    e = _actualizar(monkeypatch, caplog, CoreBoletaFalso(503, cuerpo))
+    assert (e.estado, e.codigo, e.mensaje, e.reintentar_en) == (503, "dataverse_no_disponible", mensaje, 5)
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout("tardó"), httpx.ConnectError("conexión rechazada")])
+def test_actualizar_core_no_responde(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    e = _actualizar(monkeypatch, caplog, CoreBoletaFalso(error=error))
+    assert (e.estado, e.codigo, e.reintentar_en) == (503, "core_no_disponible", 5)
+    assert e.mensaje == "No se pudo actualizar la boleta: CoreAPI no responde. Inténtalo en un momento."

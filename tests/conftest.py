@@ -40,7 +40,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.bd import BaseDatos
 from app.config import Configuracion
 from app.dependencias import Servicios
-from app.errores import ServicioNoDisponible
+from app.errores import ErrorApi, ServicioNoDisponible
 from app.integraciones.dataverse import Fruta, Proveedor
 from app.integraciones.expo_push import ResultadoPush
 from app.integraciones.sincronizador_core import SincronizadorCore
@@ -132,6 +132,8 @@ class CoreDePrueba:
         # "Actualizar boleta": folios pedidos y lo que hace CoreAPI con cada uno (por omisión, nada).
         self.boletas_actualizadas: list[str] = []
         self.al_actualizar: Callable[[str], str] = lambda folio: "sin_cambios"
+        # Error que lanza "Actualizar boleta" (como el cliente real ante un 4xx/5xx de CoreAPI).
+        self.error_actualizar: ErrorApi | None = None
 
     def verificar(self, identidad: IdentidadToken, token: str) -> int:
         self.llamadas.append(identidad)
@@ -144,6 +146,8 @@ class CoreDePrueba:
         self.boletas_actualizadas.append(folio)
         if self.caido:
             raise ServicioNoDisponible("CoreAPI no responde.", codigo="core_no_disponible")
+        if self.error_actualizar is not None:
+            raise self.error_actualizar
         return self.al_actualizar(folio)
 
 

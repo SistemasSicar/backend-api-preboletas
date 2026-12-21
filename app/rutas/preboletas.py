@@ -293,8 +293,17 @@ _MENSAJES_ACTUALIZAR = {
     summary="Actualizar la boleta de la carga desde D365",
     responses={
         400: {"model": RespuestaError, "description": "carga_sin_boleta: aún no tiene boleta ligada."},
-        404: {"model": RespuestaError, "description": "La carga no existe, o la boleta no existe en D365."},
-        502: {"model": RespuestaError, "description": "CoreAPI o Dataverse rechazaron la consulta (configuración)."},
+        404: {"model": RespuestaError, "description": "La carga no existe, o boleta_no_encontrada en D365."},
+        409: {
+            "model": RespuestaError,
+            "description": "D365 trae la boleta con datos que CoreAPI no puede guardar (boleta_inconsistente, "
+            "recid_duplicado, sitio_desconocido...).",
+        },
+        502: {
+            "model": RespuestaError,
+            "description": "core_configuracion (llave o CORE_URL), core_error (falla de CoreAPI) o dataverse_*.",
+        },
+        503: {"model": RespuestaError, "description": "core_no_disponible o dataverse_no_disponible; reintentar."},
     },
 )
 def actualizar_boleta(recepcion_id: int, usuario: UsuarioActual, servicios: ServiciosDep) -> BoletaActualizada:
