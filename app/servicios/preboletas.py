@@ -220,6 +220,47 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
     }
 
 
+# Más filas que esto no se exportan (400): nunca se corta en silencio.
+MAX_FILAS_EXPORTAR = 10_000
+
+
+def ve_totales(usuario: Usuario) -> bool:
+    """Totales en dinero de la lista: Admin y Comprador. El basculista ve el precio, no los totales (lote 4, D5)."""
+    return usuario.es_admin or usuario.es_comprador
+
+
+def para_exportar(con: Conexion, usuario: Usuario, f: Filtros) -> list[dict[str, Any]]:
+    """
+    TODAS las preboletas que cumplen los filtros (sin `limite`), con la visibilidad y el orden de la lista. Las
+    fechas *_mx van en hora de México, sin zona. Los totales solo van en las propias (o todas, para un Admin): quien
+    es comprador y basculista a la vez no los recibe de las demás de su unidad.
+    """
+    where, params = _condiciones(usuario, f)
+    total = con.execute(f"SELECT count(*) AS n FROM preboletas.v_preboletas v WHERE {where}", params).fetchone()
+    n = int(total["n"]) if total else 0
+    if n > MAX_FILAS_EXPORTAR:
+        raise SolicitudInvalida(
+            f"El filtro da {n:,} preboletas y el máximo para exportar es {MAX_FILAS_EXPORTAR:,}. Acota las fechas.",
+            codigo="demasiadas_filas",
+        )
+    filas = con.execute(
+        f"""
+        SELECT x.*, x.primera_carga_at AT TIME ZONE 'America/Mexico_City' AS primera_carga_mx,
+               x.creado_at AT TIME ZONE 'America/Mexico_City' AS creado_mx,
+               x.cerrada_at AT TIME ZONE 'America/Mexico_City' AS cerrada_mx
+          FROM ({_SELECT_LISTA} WHERE {where}) x
+         ORDER BY {_ORDEN_LISTA}
+        """,
+        params,
+    ).fetchall()
+    elementos = [{**dict(r), "folio": folio(r["id"])} for r in filas]
+    _contar_propuestas_visibles(con, usuario, elementos)
+    for e in elementos:
+        if not usuario.es_dueno(e["comprador_id"]):
+            e["total_estimado"] = e["total_recibido"] = None
+    return elementos
+
+
 def frutas_visibles(con: Conexion, usuario: Usuario) -> list[dict[str, Any]]:
     """Frutas de las preboletas que el usuario puede ver (para el filtro), con su nombre más reciente. Sin Dataverse."""
     visible, params = filtro_visibilidad(usuario, "p")

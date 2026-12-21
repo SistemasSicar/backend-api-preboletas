@@ -238,6 +238,36 @@ class PreboletaResumen(BaseModel):
     cerrada_at: datetime | None
     resultado_cierre: str | None
     creado_at: datetime
+    primera_carga_at: datetime | None = Field(
+        description="Llegada real: primera entrada a báscula no cancelada. `fecha_llegada` es la programada."
+    )
+
+
+class BoletaLista(BaseModel):
+    """Boleta de D365 con su preboleta o su conciliación, según lo que quien consulta puede ver."""
+
+    id: int
+    folio: str
+    unidad_negocio_id: int
+    unidad: str
+    proveedor_cuenta: str | None
+    proveedor_nombre: str | None
+    placas: str | None
+    peso_bruto: float
+    tara: float
+    peso_neto: float
+    estado: Literal["sin_peso", "pendiente_salida", "completada"]
+    estado_d365_codigo: int | None = Field(description="mserp_ballotstatus; 200000005 = cancelada.")
+    primera_pesada_at: datetime | None
+    segunda_pesada_at: datetime | None
+    requiere_revision: bool
+    vinculo: Literal["ligada", "por_conciliar", "no_relacionada", "fuera_de_operacion", "sin_vincular"] = Field(
+        description="ligada; por_conciliar (conciliación pendiente); no_relacionada (conciliación descartada); "
+        "fuera_de_operacion (unidad sin fecha de implementación o 1ra pesada anterior); sin_vincular."
+    )
+    preboleta_id: int | None = Field(description="Solo si puedes ver esa preboleta.")
+    preboleta_folio: str | None = Field(description="Solo si puedes ver esa preboleta.")
+    conciliacion_id: int | None = Field(description="Con por_conciliar y no_relacionada: `/conciliaciones/{id}`.")
 
 
 class ListaPreboletas(BaseModel):
@@ -260,7 +290,6 @@ class PreboletaCompleta(PreboletaResumen):
     cargas_sin_boleta: int
     boletas_pendientes: int
     boletas_completadas: int
-    primera_carga_at: datetime | None
     kg_negociados_efectivos: float
     qr_token: uuid.UUID
     qr_url: str

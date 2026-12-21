@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from datetime import date
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.dependencias import ServiciosDep, UsuarioActual
 from app.errores import RESPUESTAS_COMUNES, AccesoDenegado, NoEncontrado, RespuestaError
@@ -33,9 +34,11 @@ from app.esquemas.modelos import (
 )
 from app.motor.motor_boletas import procesar_boleta
 from app.rutas.comun import en_transaccion, fruta_valida, proveedor_valido
-from app.servicios import cantidad, preboletas, propuestas, recepciones
-from app.servicios.comun import Operacion, folio
+from app.servicios import cantidad, exportacion, preboletas, propuestas, recepciones
+from app.servicios.comun import Operacion, folio, hoy
 from app.usuario import Usuario
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Preboletas y báscula"], responses=RESPUESTAS_COMUNES)
 _409: dict[int | str, dict[str, Any]] = {
@@ -107,6 +110,36 @@ def frutas(usuario: UsuarioActual, servicios: ServiciosDep) -> list[FrutaD365]:
     """Las frutas distintas de las preboletas que puedes ver, con su nombre más reciente. No consulta Dataverse."""
     with servicios.bd.transaccion() as con:
         return [FrutaD365.model_validate(f) for f in preboletas.frutas_visibles(con, usuario)]
+
+
+@router.get(
+    "/preboletas/exportar",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Archivo .xlsx con una fila por preboleta.",
+            "content": {exportacion.TIPO_XLSX: {"schema": {"type": "string", "format": "binary"}}},
+        },
+        400: {"model": RespuestaError, "description": "Filtro inválido, o `demasiadas_filas` (más de 10,000)."},
+    },
+    summary="Exportar a Excel las preboletas que cumplen los filtros",
+)
+def exportar(usuario: UsuarioActual, servicios: ServiciosDep, filtros: FiltrosLista) -> Response:
+    """
+    Los mismos filtros, visibilidad y orden que `GET /preboletas`, sin `limite`: van TODAS las que cumplen.
+    Los totales en dinero solo van para Admin y Comprador (quien además es basculista, solo en las suyas).
+    """
+    with servicios.bd.transaccion() as con:
+        filas = preboletas.para_exportar(con, usuario, filtros)
+        dia = hoy(con)
+    # La conexión ya se soltó: armar el archivo no ocupa el pool.
+    archivo = exportacion.preboletas_xlsx(filas, con_totales=preboletas.ve_totales(usuario))
+    log.info("Exportación a Excel: colaborador_id=%s filas=%s", usuario.colaborador_id, len(filas))
+    return Response(
+        archivo,
+        media_type=exportacion.TIPO_XLSX,
+        headers={"Content-Disposition": f'attachment; filename="Preboletas_{dia.isoformat()}.xlsx"'},
+    )
 
 
 @router.post(
