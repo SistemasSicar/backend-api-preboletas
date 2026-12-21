@@ -12,6 +12,7 @@ from app.errores import RESPUESTAS_COMUNES, AccesoDenegado, ErrorServicioExterno
 from app.esquemas.modelos import (
     Canales,
     ColaboradorAdmin,
+    ConfiguracionIncompleta,
     GuardarPrecio,
     GuardarTolerancia,
     Implementacion,
@@ -58,6 +59,29 @@ def precios(
         frutas = None
     with servicios.bd.transaccion() as con:
         return PreciosUnidad.model_validate(configuracion.precios_de_unidad(con, usuario, unidad_id, fecha, frutas))
+
+
+@router.get(
+    "/configuracion/incompleta",
+    response_model=ConfiguracionIncompleta,
+    summary="Frutas sin tolerancia o sin caja permitida, por unidad (Admin)",
+)
+def configuracion_incompleta(usuario: UsuarioActual, servicios: ServiciosDep) -> ConfiguracionIncompleta:
+    """
+    Lo que impediría crear preboletas de una fruta en una unidad: sin tolerancia, o sin ninguna caja activa
+    permitida para la fruta y en la unidad. Solo Admin (403 `sin_permiso`), para que lo corrija antes de que un
+    comprador se tope con él. Si Dataverse no responde, revisa solo las frutas que la base ya conoce
+    (`dataverse_disponible: false`).
+    """
+    if not usuario.es_admin:
+        raise AccesoDenegado("Solo un Admin revisa la configuración de todas las unidades.", codigo="sin_permiso")
+    frutas: list[Fruta] | None
+    try:
+        frutas = servicios.dataverse.buscar_frutas("", 50)
+    except (ServicioNoDisponible, ErrorServicioExterno):
+        frutas = None
+    with servicios.bd.transaccion() as con:
+        return ConfiguracionIncompleta.model_validate(configuracion.configuracion_incompleta(con, usuario, frutas))
 
 
 @router.put("/unidades/{unidad_id}/precios/{producto_codigo}", response_model=Ok, summary="Definir el precio del día")

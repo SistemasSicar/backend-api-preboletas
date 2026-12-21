@@ -484,6 +484,59 @@ def quitar_unidad(op: Operacion, usuario: Usuario, caja_id: int, unidad_id: int)
     op.mov("tipo_caja", unidad_id, f"{caja} ya no se permite en {unidad}")
 
 
+def configuracion_incompleta(con: Conexion, usuario: Usuario, frutas: list[Fruta] | None) -> dict[str, Any]:
+    """
+    Por unidad, las frutas admitidas (conjunto MP de D365) a las que les falta lo que exige crear una preboleta:
+    tolerancia, o una caja activa permitida para la fruta y en la unidad (la regla de `caja_no_permitida`).
+    Solo Admin: así lo ve antes que los compradores. Si Dataverse no respondió (`frutas` = None), se revisan solo
+    las frutas que la base ya conoce (tolerancias, cajas por fruta y precios del día).
+    """
+    if not usuario.es_admin:
+        raise AccesoDenegado("Solo un Admin revisa la configuración de todas las unidades.", codigo="sin_permiso")
+    nombres: dict[str, str] = {}
+    if frutas is None:
+        for f in con.execute(
+            """
+            SELECT producto_codigo, producto_nombre FROM preboletas.tolerancias
+            UNION ALL SELECT producto_codigo, producto_nombre FROM preboletas.tipos_caja_productos
+            UNION ALL SELECT producto_codigo, producto_nombre FROM preboletas.precios_diarios
+            """
+        ).fetchall():
+            nombres.setdefault(str(f["producto_codigo"]), str(f["producto_nombre"]))
+    else:
+        nombres = {f.codigo: f.nombre for f in frutas}
+    con_tolerancia = {
+        (int(f["unidad_negocio_id"]), str(f["producto_codigo"]))
+        for f in con.execute("SELECT unidad_negocio_id, producto_codigo FROM preboletas.tolerancias").fetchall()
+    }
+    con_caja = {
+        (int(f["unidad_negocio_id"]), str(f["producto_codigo"]))
+        for f in con.execute(
+            """
+            SELECT DISTINCT tcu.unidad_negocio_id, tcp.producto_codigo
+              FROM preboletas.tipos_caja tc
+              JOIN preboletas.tipos_caja_productos tcp ON tcp.tipo_caja_id = tc.id
+              JOIN preboletas.tipos_caja_unidades tcu ON tcu.tipo_caja_id = tc.id
+             WHERE tc.activo
+            """
+        ).fetchall()
+    }
+    ordenadas = sorted(nombres.items(), key=lambda x: (x[1], x[0]))
+    lista = []
+    for u in unidades(con):
+        uid = int(u["id"])
+        lista.append(
+            {
+                "unidad_negocio_id": uid,
+                "unidad": u["nombre"],
+                "opera": u["opera"],
+                "sin_tolerancia": [{"codigo": c, "nombre": n} for c, n in ordenadas if (uid, c) not in con_tolerancia],
+                "sin_caja": [{"codigo": c, "nombre": n} for c, n in ordenadas if (uid, c) not in con_caja],
+            }
+        )
+    return {"dataverse_disponible": frutas is not None, "unidades": lista}
+
+
 def unidades(con: Conexion) -> list[dict[str, Any]]:
     filas = con.execute(
         """

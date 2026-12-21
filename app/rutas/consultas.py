@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 
 from app.dependencias import ServiciosDep, UsuarioActual
 from app.errores import RESPUESTAS_COMUNES, DemasiadasSolicitudes, NoEncontrado, RespuestaError
@@ -21,6 +21,7 @@ from app.esquemas.modelos import (
     Resumen,
     SinLeer,
 )
+from app.rutas.comun import CON_TOTAL, poner_total
 from app.servicios import consultas, preboletas
 from app.servicios.comun import hoy
 
@@ -84,12 +85,21 @@ def precio_dia(
 # ----------------------------------------------------------------------
 # Avisos
 # ----------------------------------------------------------------------
-@router.get("/notificaciones", response_model=list[Aviso], tags=["Avisos"], summary="Mis avisos (campana)")
+@router.get(
+    "/notificaciones", response_model=list[Aviso], tags=["Avisos"], responses=CON_TOTAL, summary="Mis avisos (campana)"
+)
 def notificaciones(
-    usuario: UsuarioActual, servicios: ServiciosDep, limite: int = Query(default=50, ge=1, le=200)
+    usuario: UsuarioActual,
+    servicios: ServiciosDep,
+    respuesta: Response,
+    limite: int = Query(default=50, ge=1, le=200),
+    desplazamiento: int = Query(default=0, ge=0),
 ) -> list[Aviso]:
+    """Los más recientes primero. El total viaja en `X-Total-Count`."""
     with servicios.bd.transaccion() as con:
-        return [Aviso.model_validate(a) for a in consultas.avisos(con, usuario, todos=False, limite=limite)]
+        filas, total = consultas.avisos(con, usuario, todos=False, limite=limite, desplazamiento=desplazamiento)
+    poner_total(respuesta, total)
+    return [Aviso.model_validate(a) for a in filas]
 
 
 @router.get("/notificaciones/sin-leer", response_model=SinLeer, tags=["Avisos"], summary="Cuántos avisos sin leer")
@@ -100,19 +110,36 @@ def sin_leer(usuario: UsuarioActual, servicios: ServiciosDep) -> SinLeer:
 
 @router.post("/notificaciones/leidas", response_model=Marcados, tags=["Avisos"], summary="Marcar avisos como leídos")
 def leidas(datos: MarcarLeidos, usuario: UsuarioActual, servicios: ServiciosDep) -> Marcados:
+    """
+    `ids`: esos avisos. `hasta_id`: todos los míos sin leer hasta ese id (también los que no cabían en la lista).
+    Ninguno: todos los míos. Los dos juntos: 400.
+    """
     with servicios.bd.transaccion() as con:
-        return Marcados(marcados=consultas.marcar_leidos(con, usuario, datos.ids))
+        return Marcados(marcados=consultas.marcar_leidos(con, usuario, datos.ids, datos.hasta_id))
 
 
 @router.get(
-    "/notificaciones/envios", response_model=list[Aviso], tags=["Avisos"], summary="Historial de envíos (Admin)"
+    "/notificaciones/envios",
+    response_model=list[Aviso],
+    tags=["Avisos"],
+    responses=CON_TOTAL,
+    summary="Historial de envíos (Admin)",
 )
 def envios(
-    usuario: UsuarioActual, servicios: ServiciosDep, limite: int = Query(default=100, ge=1, le=500)
+    usuario: UsuarioActual,
+    servicios: ServiciosDep,
+    respuesta: Response,
+    limite: int = Query(default=100, ge=1, le=500),
+    desplazamiento: int = Query(default=0, ge=0),
 ) -> list[Aviso]:
-    """Todos los avisos de todas las personas, con el resultado de su envío por correo y push."""
+    """
+    Todos los avisos de todas las personas, con el resultado de su envío por correo y push.
+    El total viaja en `X-Total-Count`.
+    """
     with servicios.bd.transaccion() as con:
-        return [Aviso.model_validate(a) for a in consultas.avisos(con, usuario, todos=True, limite=limite)]
+        filas, total = consultas.avisos(con, usuario, todos=True, limite=limite, desplazamiento=desplazamiento)
+    poner_total(respuesta, total)
+    return [Aviso.model_validate(a) for a in filas]
 
 
 @router.post("/dispositivos", response_model=Ok, tags=["Avisos"], summary="Registrar el teléfono para push (app)")

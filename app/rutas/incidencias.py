@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 
 from app.dependencias import ServiciosDep, UsuarioActual
 from app.errores import RESPUESTAS_COMUNES, RespuestaError
@@ -12,6 +13,7 @@ from app.esquemas.modelos import (
     CandidataConciliacion,
     Descartar,
     DetalleConciliacion,
+    DetalleIncidencia,
     IncidenciaCantidad,
     ListaConciliaciones,
     Ok,
@@ -20,10 +22,11 @@ from app.esquemas.modelos import (
     Vinculada,
     Vincular,
 )
-from app.rutas.comun import en_transaccion
+from app.rutas.comun import CON_TOTAL, en_transaccion, poner_total
 from app.servicios import cantidad, conciliacion, consultas, propuestas
 
 router = APIRouter(responses=RESPUESTAS_COMUNES)
+TipoIncidenciaCantidad = Literal["sobre_entrega", "faltante", "cierre_manual"]
 _409: dict[int | str, dict[str, Any]] = {
     409: {"model": RespuestaError, "description": "Ya resuelta, o la boleta ya está ligada."}
 }
@@ -38,16 +41,55 @@ _ESTADO = {"autorizar": "autorizada", "rechazar": "rechazada"}
     "/incidencias",
     response_model=list[IncidenciaCantidad],
     tags=["Incidencias"],
+    responses=CON_TOTAL,
     summary="Incidencias de cantidad y cierres a mano (todas las unidades)",
 )
 def incidencias(
     usuario: UsuarioActual,
     servicios: ServiciosDep,
+    respuesta: Response,
     estado: str | None = Query(default=None, description="pendiente, autorizada, rechazada, registrada, cancelada"),
+    desde: date | None = Query(default=None, description="Día de México (por fecha de creación)."),
+    hasta: date | None = Query(default=None, description="Día de México, incluido."),
+    unidad_negocio_id: int | None = None,
+    comprador_id: int | None = Query(default=None, description="Comprador dueño de la preboleta."),
+    tipos: list[TipoIncidenciaCantidad] = Query(default=[]),
+    proveedor: str | None = Query(default=None, max_length=100, description="Nombre o cuenta (contiene)."),
+    limite: int = Query(default=300, ge=1, le=500),
+    desplazamiento: int = Query(default=0, ge=0),
 ) -> list[IncidenciaCantidad]:
-    """Las ve y resuelve cualquier comprador (de cualquier unidad) o un Admin. Nunca frenan la báscula."""
+    """
+    Las ve y resuelve cualquier comprador (de cualquier unidad) o un Admin. Nunca frenan la báscula.
+    Pendientes primero. **Las fechas no esconden las pendientes**: solo filtran las ya resueltas, registradas o
+    canceladas. El total que cumple los filtros viaja en `X-Total-Count`.
+    """
+    filtros = consultas.FiltrosIncidencias(
+        estado=estado,
+        desde=desde,
+        hasta=hasta,
+        unidad_negocio_id=unidad_negocio_id,
+        comprador_id=comprador_id,
+        tipos=tuple(tipos),
+        proveedor=proveedor,
+        limite=limite,
+        desplazamiento=desplazamiento,
+    )
     with servicios.bd.transaccion() as con:
-        return [IncidenciaCantidad.model_validate(i) for i in consultas.incidencias_cantidad(con, usuario, estado)]
+        filas, total = consultas.incidencias_cantidad(con, usuario, filtros)
+    poner_total(respuesta, total)
+    return [IncidenciaCantidad.model_validate(i) for i in filas]
+
+
+@router.get(
+    "/incidencias/{incidencia_id}",
+    response_model=DetalleIncidencia,
+    tags=["Incidencias"],
+    summary="Una incidencia de cantidad o cierre a mano (para revisarla y resolverla)",
+)
+def incidencia(incidencia_id: int, usuario: UsuarioActual, servicios: ServiciosDep) -> DetalleIncidencia:
+    """Compradores y Admin. 404 si no existe o es de conciliación (esas están en `/conciliaciones/{id}`)."""
+    with servicios.bd.transaccion() as con:
+        return DetalleIncidencia.model_validate(consultas.incidencia_cantidad(con, usuario, incidencia_id))
 
 
 @router.post(
@@ -79,10 +121,19 @@ def resolver_incidencia(
     tags=["Conciliación"],
     summary="Boletas pendientes de conciliar y las últimas resueltas",
 )
-def conciliaciones(usuario: UsuarioActual, servicios: ServiciosDep) -> ListaConciliaciones:
-    """Admin y compradores: todas las unidades. Basculista: su unidad."""
+def conciliaciones(
+    usuario: UsuarioActual,
+    servicios: ServiciosDep,
+    proveedor: str | None = Query(
+        default=None, max_length=100, description="Nombre o cuenta del proveedor de la boleta (contiene)."
+    ),
+) -> ListaConciliaciones:
+    """
+    Admin y compradores: todas las unidades. Basculista: su unidad. Con `proveedor`, filtra las pendientes y las
+    resueltas (las últimas 50 que cumplen el filtro).
+    """
     with servicios.bd.transaccion() as con:
-        return ListaConciliaciones.model_validate(conciliacion.listar(con, usuario))
+        return ListaConciliaciones.model_validate(conciliacion.listar(con, usuario, proveedor))
 
 
 @router.get(
@@ -93,9 +144,11 @@ def conciliaciones(usuario: UsuarioActual, servicios: ServiciosDep) -> ListaConc
 )
 def conciliacion_detalle(incidencia_id: int, usuario: UsuarioActual, servicios: ServiciosDep) -> DetalleConciliacion:
     """
-    `preboletas` trae solo unas pocas sugerencias (hasta 5): la preboleta que esperaba el motor y las del mismo
-    proveedor de la boleta, abiertas primero. Las demás se buscan en `GET /conciliaciones/{id}/preboletas`.
-    `cargas_sin_boleta` son todas las de la unidad (también sirven para lo que se encuentre buscando).
+    `preboletas` son las sugerencias: primero la preboleta que esperaba el motor y luego las no terminadas del
+    proveedor de la boleta en su unidad (hasta 10, las más recientes primero). Si ese proveedor no tiene abiertas,
+    sus 2 más recientes. `motivo` dice por qué sale cada una. Las demás se buscan en
+    `GET /conciliaciones/{id}/preboletas`. `cargas_sin_boleta` son todas las de la unidad (también sirven para lo
+    que se encuentre buscando).
     """
     with servicios.bd.transaccion() as con:
         return DetalleConciliacion.model_validate(conciliacion.detalle(con, usuario, incidencia_id))
@@ -167,18 +220,30 @@ def descartar(incidencia_id: int, datos: Descartar, usuario: UsuarioActual, serv
 # ----------------------------------------------------------------------
 # Propuestas de precio
 # ----------------------------------------------------------------------
-@router.get("/propuestas", response_model=list[PropuestaLista], tags=["Propuestas"], summary="Propuestas de precio")
+@router.get(
+    "/propuestas",
+    response_model=list[PropuestaLista],
+    tags=["Propuestas"],
+    responses=CON_TOTAL,
+    summary="Propuestas de precio",
+)
 def lista_propuestas(
     usuario: UsuarioActual,
     servicios: ServiciosDep,
+    respuesta: Response,
     estado: str | None = Query(default=None, description="pendiente, autorizada, rechazada, cancelada, resuelta_sola"),
+    limite: int = Query(default=300, ge=1, le=500),
+    desplazamiento: int = Query(default=0, ge=0),
 ) -> list[PropuestaLista]:
     """
     Solo las que puedes ver: Admin, `autorizar_precios` en la unidad de la propuesta, quien la propuso y el
     comprador dueño de la preboleta. Cada fila indica si tú puedes autorizarla (`puede_resolver`).
+    Pendientes primero; el total visible viaja en `X-Total-Count`.
     """
     with servicios.bd.transaccion() as con:
-        return [PropuestaLista.model_validate(p) for p in consultas.propuestas(con, usuario, estado)]
+        filas, total = consultas.propuestas(con, usuario, estado, limite=limite, desplazamiento=desplazamiento)
+    poner_total(respuesta, total)
+    return [PropuestaLista.model_validate(p) for p in filas]
 
 
 @router.post(

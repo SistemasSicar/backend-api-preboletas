@@ -3079,7 +3079,7 @@
           "Incidencias"
         ],
         "summary": "Incidencias de cantidad y cierres a mano (todas las unidades)",
-        "description": "Las ve y resuelve cualquier comprador (de cualquier unidad) o un Admin. Nunca frenan la báscula.",
+        "description": "Las ve y resuelve cualquier comprador (de cualquier unidad) o un Admin. Nunca frenan la báscula.\nPendientes primero. **Las fechas no esconden las pendientes**: solo filtran las ya resueltas, registradas o\ncanceladas. El total que cumple los filtros viaja en `X-Total-Count`.",
         "operationId": "incidencias_incidencias_get",
         "security": [
           {
@@ -3104,6 +3104,138 @@
               "title": "Estado"
             },
             "description": "pendiente, autorizada, rechazada, registrada, cancelada"
+          },
+          {
+            "name": "desde",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Día de México (por fecha de creación).",
+              "title": "Desde"
+            },
+            "description": "Día de México (por fecha de creación)."
+          },
+          {
+            "name": "hasta",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Día de México, incluido.",
+              "title": "Hasta"
+            },
+            "description": "Día de México, incluido."
+          },
+          {
+            "name": "unidad_negocio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unidad Negocio Id"
+            }
+          },
+          {
+            "name": "comprador_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comprador dueño de la preboleta.",
+              "title": "Comprador Id"
+            },
+            "description": "Comprador dueño de la preboleta."
+          },
+          {
+            "name": "tipos",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "sobre_entrega",
+                  "faltante",
+                  "cierre_manual"
+                ],
+                "type": "string"
+              },
+              "default": [],
+              "title": "Tipos"
+            }
+          },
+          {
+            "name": "proveedor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Nombre o cuenta (contiene).",
+              "title": "Proveedor"
+            },
+            "description": "Nombre o cuenta (contiene)."
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 300,
+              "title": "Limite"
+            }
+          },
+          {
+            "name": "desplazamiento",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Desplazamiento"
+            }
           }
         ],
         "responses": {
@@ -3117,6 +3249,102 @@
                     "$ref": "#/components/schemas/IncidenciaCantidad"
                   },
                   "title": "Response Incidencias Incidencias Get"
+                }
+              }
+            },
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total de filas que cumplen los filtros, sin `limite` ni `desplazamiento`.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, vencido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin el rol o el permiso necesario.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe o no es visible para tu rol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/incidencias/{incidencia_id}": {
+      "get": {
+        "tags": [
+          "Incidencias"
+        ],
+        "summary": "Una incidencia de cantidad o cierre a mano (para revisarla y resolverla)",
+        "description": "Compradores y Admin. 404 si no existe o es de conciliación (esas están en `/conciliaciones/{id}`).",
+        "operationId": "incidencia_incidencias__incidencia_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "incidencia_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Incidencia Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetalleIncidencia"
                 }
               }
             }
@@ -3300,8 +3528,34 @@
           "Conciliación"
         ],
         "summary": "Boletas pendientes de conciliar y las últimas resueltas",
-        "description": "Admin y compradores: todas las unidades. Basculista: su unidad.",
+        "description": "Admin y compradores: todas las unidades. Basculista: su unidad. Con `proveedor`, filtra las pendientes y las\nresueltas (las últimas 50 que cumplen el filtro).",
         "operationId": "conciliaciones_conciliaciones_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "proveedor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Nombre o cuenta del proveedor de la boleta (contiene).",
+              "title": "Proveedor"
+            },
+            "description": "Nombre o cuenta del proveedor de la boleta (contiene)."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3352,13 +3606,18 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/conciliaciones/{incidencia_id}": {
@@ -3367,7 +3626,7 @@
           "Conciliación"
         ],
         "summary": "Detalle de una boleta por conciliar, con sugerencias de preboletas y cargas sin boleta",
-        "description": "`preboletas` trae solo unas pocas sugerencias (hasta 5): la preboleta que esperaba el motor y las del mismo\nproveedor de la boleta, abiertas primero. Las demás se buscan en `GET /conciliaciones/{id}/preboletas`.\n`cargas_sin_boleta` son todas las de la unidad (también sirven para lo que se encuentre buscando).",
+        "description": "`preboletas` son las sugerencias: primero la preboleta que esperaba el motor y luego las no terminadas del\nproveedor de la boleta en su unidad (hasta 10, las más recientes primero). Si ese proveedor no tiene abiertas,\nsus 2 más recientes. `motivo` dice por qué sale cada una. Las demás se buscan en\n`GET /conciliaciones/{id}/preboletas`. `cargas_sin_boleta` son todas las de la unidad (también sirven para lo\nque se encuentre buscando).",
         "operationId": "conciliacion_detalle_conciliaciones__incidencia_id__get",
         "security": [
           {
@@ -3787,7 +4046,7 @@
           "Propuestas"
         ],
         "summary": "Propuestas de precio",
-        "description": "Solo las que puedes ver: Admin, `autorizar_precios` en la unidad de la propuesta, quien la propuso y el\ncomprador dueño de la preboleta. Cada fila indica si tú puedes autorizarla (`puede_resolver`).",
+        "description": "Solo las que puedes ver: Admin, `autorizar_precios` en la unidad de la propuesta, quien la propuso y el\ncomprador dueño de la preboleta. Cada fila indica si tú puedes autorizarla (`puede_resolver`).\nPendientes primero; el total visible viaja en `X-Total-Count`.",
         "operationId": "lista_propuestas_propuestas_get",
         "security": [
           {
@@ -3812,6 +4071,29 @@
               "title": "Estado"
             },
             "description": "pendiente, autorizada, rechazada, cancelada, resuelta_sola"
+          },
+          {
+            "name": "limite",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 300,
+              "title": "Limite"
+            }
+          },
+          {
+            "name": "desplazamiento",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Desplazamiento"
+            }
           }
         ],
         "responses": {
@@ -3825,6 +4107,14 @@
                     "$ref": "#/components/schemas/PropuestaLista"
                   },
                   "title": "Response Lista Propuestas Propuestas Get"
+                }
+              }
+            },
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total de filas que cumplen los filtros, sin `limite` ni `desplazamiento`.",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -4177,6 +4467,73 @@
             }
           }
         }
+      }
+    },
+    "/configuracion/incompleta": {
+      "get": {
+        "tags": [
+          "Configuración"
+        ],
+        "summary": "Frutas sin tolerancia o sin caja permitida, por unidad (Admin)",
+        "description": "Lo que impediría crear preboletas de una fruta en una unidad: sin tolerancia, o sin ninguna caja activa\npermitida para la fruta y en la unidad. Solo Admin (403 `sin_permiso`), para que lo corrija antes de que un\ncomprador se tope con él. Si Dataverse no responde, revisa solo las frutas que la base ya conoce\n(`dataverse_disponible: false`).",
+        "operationId": "configuracion_incompleta_configuracion_incompleta_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfiguracionIncompleta"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token ausente, vencido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Sin el rol o el permiso necesario.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No existe o no es visible para tu rol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Base de datos o servicio externo no disponible; reintentar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespuestaError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/unidades/{unidad_id}/precios/{producto_codigo}": {
@@ -5305,6 +5662,7 @@
           "Avisos"
         ],
         "summary": "Mis avisos (campana)",
+        "description": "Los más recientes primero. El total viaja en `X-Total-Count`.",
         "operationId": "notificaciones_notificaciones_get",
         "security": [
           {
@@ -5323,6 +5681,17 @@
               "default": 50,
               "title": "Limite"
             }
+          },
+          {
+            "name": "desplazamiento",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Desplazamiento"
+            }
           }
         ],
         "responses": {
@@ -5336,6 +5705,14 @@
                     "$ref": "#/components/schemas/Aviso"
                   },
                   "title": "Response Notificaciones Notificaciones Get"
+                }
+              }
+            },
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total de filas que cumplen los filtros, sin `limite` ni `desplazamiento`.",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -5465,6 +5842,7 @@
           "Avisos"
         ],
         "summary": "Marcar avisos como leídos",
+        "description": "`ids`: esos avisos. `hasta_id`: todos los míos sin leer hasta ese id (también los que no cabían en la lista).\nNinguno: todos los míos. Los dos juntos: 400.",
         "operationId": "leidas_notificaciones_leidas_post",
         "requestBody": {
           "content": {
@@ -5551,7 +5929,7 @@
           "Avisos"
         ],
         "summary": "Historial de envíos (Admin)",
-        "description": "Todos los avisos de todas las personas, con el resultado de su envío por correo y push.",
+        "description": "Todos los avisos de todas las personas, con el resultado de su envío por correo y push.\nEl total viaja en `X-Total-Count`.",
         "operationId": "envios_notificaciones_envios_get",
         "security": [
           {
@@ -5570,6 +5948,17 @@
               "default": 100,
               "title": "Limite"
             }
+          },
+          {
+            "name": "desplazamiento",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Desplazamiento"
+            }
           }
         ],
         "responses": {
@@ -5583,6 +5972,14 @@
                     "$ref": "#/components/schemas/Aviso"
                   },
                   "title": "Response Envios Notificaciones Envios Get"
+                }
+              }
+            },
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total de filas que cumplen los filtros, sin `limite` ni `desplazamiento`.",
+                "schema": {
+                  "type": "integer"
                 }
               }
             }
@@ -6610,6 +7007,18 @@
           "mismo_proveedor": {
             "type": "boolean",
             "title": "Mismo Proveedor"
+          },
+          "motivo": {
+            "type": "string",
+            "enum": [
+              "esperada",
+              "abierta",
+              "reciente",
+              "busqueda"
+            ],
+            "title": "Motivo",
+            "description": "Por qué se sugiere: la que esperaba el motor, abierta del proveedor de la boleta, una de sus 2 más recientes (no tiene abiertas) o un resultado de la búsqueda.",
+            "default": "busqueda"
           }
         },
         "type": "object",
@@ -7114,6 +7523,28 @@
         ],
         "title": "ConciliacionResuelta"
       },
+      "ConfiguracionIncompleta": {
+        "properties": {
+          "dataverse_disponible": {
+            "type": "boolean",
+            "title": "Dataverse Disponible",
+            "description": "False = Dataverse no respondió: se revisaron solo las frutas que la base ya conoce."
+          },
+          "unidades": {
+            "items": {
+              "$ref": "#/components/schemas/UnidadIncompleta"
+            },
+            "type": "array",
+            "title": "Unidades"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataverse_disponible",
+          "unidades"
+        ],
+        "title": "ConfiguracionIncompleta"
+      },
       "CorreccionCajas": {
         "properties": {
           "cajas": {
@@ -7199,6 +7630,225 @@
           "cargas_sin_boleta"
         ],
         "title": "DetalleConciliacion"
+      },
+      "DetalleIncidencia": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "sobre_entrega",
+              "faltante",
+              "cierre_manual"
+            ],
+            "title": "Tipo"
+          },
+          "estado": {
+            "type": "string",
+            "title": "Estado"
+          },
+          "unidad_negocio_id": {
+            "type": "integer",
+            "title": "Unidad Negocio Id"
+          },
+          "unidad": {
+            "type": "string",
+            "title": "Unidad"
+          },
+          "preboleta_id": {
+            "type": "integer",
+            "title": "Preboleta Id"
+          },
+          "folio": {
+            "type": "string",
+            "title": "Folio"
+          },
+          "preboleta_visible": {
+            "type": "boolean",
+            "title": "Preboleta Visible"
+          },
+          "proveedor_cuenta": {
+            "type": "string",
+            "title": "Proveedor Cuenta"
+          },
+          "proveedor_nombre": {
+            "type": "string",
+            "title": "Proveedor Nombre"
+          },
+          "comprador_id": {
+            "type": "integer",
+            "title": "Comprador Id"
+          },
+          "comprador": {
+            "type": "string",
+            "title": "Comprador"
+          },
+          "cajas_minimas": {
+            "type": "integer",
+            "title": "Cajas Minimas"
+          },
+          "cajas_maximas": {
+            "type": "integer",
+            "title": "Cajas Maximas"
+          },
+          "cajas_negociadas": {
+            "type": "integer",
+            "title": "Cajas Negociadas"
+          },
+          "cajas_acumuladas": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cajas Acumuladas"
+          },
+          "cajas_limite": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cajas Limite"
+          },
+          "cajas_diferencia": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cajas Diferencia"
+          },
+          "boleta_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boleta Id"
+          },
+          "boleta_folio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boleta Folio"
+          },
+          "comentario": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comentario"
+          },
+          "creado_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Creado At"
+          },
+          "resuelto_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resuelto At"
+          },
+          "resuelto_por": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resuelto Por"
+          },
+          "puede_resolver": {
+            "type": "boolean",
+            "title": "Puede Resolver",
+            "description": "Pendiente y de cantidad: la autoriza o rechaza cualquier comprador o Admin."
+          },
+          "creado_por": {
+            "type": "string",
+            "title": "Creado Por",
+            "description": "Quién la originó (el basculista que registró la carga, quien cerró a mano) o Sistema."
+          },
+          "cajas_acumuladas_actual": {
+            "type": "integer",
+            "title": "Cajas Acumuladas Actual",
+            "description": "Lo que lleva hoy la preboleta (sin cargas canceladas)."
+          },
+          "estado_preboleta": {
+            "type": "string",
+            "title": "Estado Preboleta"
+          },
+          "producto_nombre": {
+            "type": "string",
+            "title": "Producto Nombre"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tipo",
+          "estado",
+          "unidad_negocio_id",
+          "unidad",
+          "preboleta_id",
+          "folio",
+          "preboleta_visible",
+          "proveedor_cuenta",
+          "proveedor_nombre",
+          "comprador_id",
+          "comprador",
+          "cajas_minimas",
+          "cajas_maximas",
+          "cajas_negociadas",
+          "cajas_acumuladas",
+          "cajas_limite",
+          "cajas_diferencia",
+          "boleta_id",
+          "boleta_folio",
+          "comentario",
+          "creado_at",
+          "resuelto_at",
+          "resuelto_por",
+          "puede_resolver",
+          "creado_por",
+          "cajas_acumuladas_actual",
+          "estado_preboleta",
+          "producto_nombre"
+        ],
+        "title": "DetalleIncidencia"
       },
       "DetallePreboleta": {
         "properties": {
@@ -7578,9 +8228,17 @@
             "type": "boolean",
             "title": "Preboleta Visible"
           },
+          "proveedor_cuenta": {
+            "type": "string",
+            "title": "Proveedor Cuenta"
+          },
           "proveedor_nombre": {
             "type": "string",
             "title": "Proveedor Nombre"
+          },
+          "comprador_id": {
+            "type": "integer",
+            "title": "Comprador Id"
           },
           "comprador": {
             "type": "string",
@@ -7631,6 +8289,17 @@
             ],
             "title": "Cajas Diferencia"
           },
+          "boleta_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boleta Id"
+          },
           "boleta_folio": {
             "anyOf": [
               {
@@ -7680,6 +8349,11 @@
               }
             ],
             "title": "Resuelto Por"
+          },
+          "puede_resolver": {
+            "type": "boolean",
+            "title": "Puede Resolver",
+            "description": "Pendiente y de cantidad: la autoriza o rechaza cualquier comprador o Admin."
           }
         },
         "type": "object",
@@ -7692,7 +8366,9 @@
           "preboleta_id",
           "folio",
           "preboleta_visible",
+          "proveedor_cuenta",
           "proveedor_nombre",
+          "comprador_id",
           "comprador",
           "cajas_minimas",
           "cajas_maximas",
@@ -7700,11 +8376,13 @@
           "cajas_acumuladas",
           "cajas_limite",
           "cajas_diferencia",
+          "boleta_id",
           "boleta_folio",
           "comentario",
           "creado_at",
           "resuelto_at",
-          "resuelto_por"
+          "resuelto_por",
+          "puede_resolver"
         ],
         "title": "IncidenciaCantidad"
       },
@@ -8059,7 +8737,8 @@
           },
           "atrasadas": {
             "type": "integer",
-            "title": "Atrasadas"
+            "title": "Atrasadas",
+            "description": "Atrasadas entre TODAS las que cumplen los filtros (no solo las del límite)."
           }
         },
         "type": "object",
@@ -8100,7 +8779,20 @@
               }
             ],
             "title": "Ids",
-            "description": "Vacío = todos mis avisos."
+            "description": "Vacío (y sin hasta_id) = todos mis avisos."
+          },
+          "hasta_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hasta Id",
+            "description": "Todos mis avisos sin leer con id menor o igual (el más nuevo que se vio). No va junto con ids."
           }
         },
         "type": "object",
@@ -11132,6 +11824,47 @@
           "nombre"
         ],
         "title": "UnidadCaja"
+      },
+      "UnidadIncompleta": {
+        "properties": {
+          "unidad_negocio_id": {
+            "type": "integer",
+            "title": "Unidad Negocio Id"
+          },
+          "unidad": {
+            "type": "string",
+            "title": "Unidad"
+          },
+          "opera": {
+            "type": "boolean",
+            "title": "Opera"
+          },
+          "sin_tolerancia": {
+            "items": {
+              "$ref": "#/components/schemas/FrutaCaja"
+            },
+            "type": "array",
+            "title": "Sin Tolerancia",
+            "description": "Frutas sin tolerancia: no se pueden crear sus preboletas."
+          },
+          "sin_caja": {
+            "items": {
+              "$ref": "#/components/schemas/FrutaCaja"
+            },
+            "type": "array",
+            "title": "Sin Caja",
+            "description": "Frutas sin ninguna caja activa, permitida para la fruta y permitida en la unidad."
+          }
+        },
+        "type": "object",
+        "required": [
+          "unidad_negocio_id",
+          "unidad",
+          "opera",
+          "sin_tolerancia",
+          "sin_caja"
+        ],
+        "title": "UnidadIncompleta"
       },
       "ValidationError": {
         "properties": {

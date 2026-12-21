@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 
 from app.integraciones.dataverse import Proveedor
-from app.servicios.conciliacion import id_de_folio, patron_contiene
+from app.servicios.comun import patron_contiene
+from app.servicios.conciliacion import id_de_folio
 from tests.conftest import LIMON, TEC, YUC, Escenario
 
 
@@ -30,15 +31,54 @@ def _ids(r: Any) -> list[int]:
     return [p["id"] for p in r.json()]
 
 
-def test_detalle_trae_pocas_sugerencias_del_mismo_proveedor(esc: Escenario) -> None:
-    mismas = [esc.crear_preboleta() for _ in range(7)]  # MP2520
+def _sugerencias(esc: Escenario, inc_id: int) -> list[dict[str, Any]]:
+    r = esc.e.cliente.get(f"/conciliaciones/{inc_id}", headers=esc.comprador["h"])
+    assert r.status_code == 200, r.text
+    lista: list[dict[str, Any]] = r.json()["preboletas"]
+    return lista
+
+
+def _cerrar(esc: Escenario, preboleta_id: int) -> None:
+    r = esc.e.cliente.post(
+        f"/preboletas/{preboleta_id}/cierre-manual", json={"observacion": "Prueba"}, headers=esc.comprador["h"]
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_detalle_sugiere_las_abiertas_del_proveedor_hasta_10(esc: Escenario) -> None:
+    mismas = [esc.crear_preboleta() for _ in range(12)]  # MP2520, el de la boleta
     otra = esc.crear_preboleta(proveedor_cuenta="MP3000")
     inc = _sin_preboleta(esc)
-    d = esc.e.cliente.get(f"/conciliaciones/{inc['id']}", headers=esc.comprador["h"]).json()
-    ids = [p["id"] for p in d["preboletas"]]
-    assert len(ids) == 5 and otra["id"] not in ids
-    assert all(p["mismo_proveedor"] for p in d["preboletas"])
-    assert ids == [p["id"] for p in reversed(mismas)][:5]  # las más recientes primero
+    sug = _sugerencias(esc, inc["id"])
+    ids = [p["id"] for p in sug]
+    assert len(ids) == 10 and otra["id"] not in ids
+    assert all(p["mismo_proveedor"] and p["motivo"] == "abierta" for p in sug)
+    assert ids == [p["id"] for p in reversed(mismas)][:10]  # las más recientes primero
+
+
+def test_detalle_no_sugiere_terminadas_si_hay_abiertas(esc: Escenario) -> None:
+    terminada = esc.crear_preboleta()
+    _cerrar(esc, terminada["id"])
+    abierta = esc.crear_preboleta()
+    inc = _sin_preboleta(esc)
+    assert [(p["id"], p["motivo"]) for p in _sugerencias(esc, inc["id"])] == [(abierta["id"], "abierta")]
+
+
+def test_detalle_sin_abiertas_sugiere_las_2_mas_recientes(esc: Escenario) -> None:
+    viejas = [esc.crear_preboleta() for _ in range(3)]
+    for p in viejas:
+        _cerrar(esc, p["id"])
+    esc.crear_preboleta(proveedor_cuenta="MP3000")  # abierta, pero de otro proveedor
+    inc = _sin_preboleta(esc)
+    sug = _sugerencias(esc, inc["id"])
+    assert [p["id"] for p in sug] == [viejas[2]["id"], viejas[1]["id"]]
+    assert all(p["motivo"] == "reciente" and p["cerrada"] for p in sug)
+
+
+def test_detalle_sin_preboletas_del_proveedor_no_sugiere_nada(esc: Escenario) -> None:
+    esc.crear_preboleta(proveedor_cuenta="MP3000")
+    inc = _sin_preboleta(esc)
+    assert _sugerencias(esc, inc["id"]) == []
 
 
 def test_detalle_pone_primero_la_preboleta_que_esperaba_el_motor(esc: Escenario) -> None:
@@ -49,9 +89,10 @@ def test_detalle_pone_primero_la_preboleta_que_esperaba_el_motor(esc: Escenario)
     esc.e.procesar(b)  # proveedor distinto: sugiere la del camión
     inc = esc.e.uno("SELECT * FROM preboletas.incidencias WHERE tipo = 'proveedor_distinto'")
     d = esc.e.cliente.get(f"/conciliaciones/{inc['id']}", headers=esc.comprador["h"]).json()
-    ids = [p["id"] for p in d["preboletas"]]
-    assert ids[0] == esperada["id"] and len(ids) == 5
-    assert set(ids[1:]) <= {m["id"] for m in mismas}
+    sug = d["preboletas"]
+    assert (sug[0]["id"], sug[0]["motivo"], sug[0]["mismo_proveedor"]) == (esperada["id"], "esperada", False)
+    assert [p["id"] for p in sug[1:]] == [m["id"] for m in reversed(mismas)]
+    assert all(p["motivo"] == "abierta" for p in sug[1:])
     # Su carga sin boleta viene en el detalle, como antes.
     assert [c["preboleta_id"] for c in d["cargas_sin_boleta"]] == [esperada["id"]]
 
