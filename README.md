@@ -162,6 +162,19 @@ tests/               pytest contra PostgreSQL temporal
     reintenta en el siguiente login. `401 llave_invalida`, `token_audiencia`, `token_invalido` y `403` son de
     configuración: quedan como error en el log (`core_configuracion`).
 
+- **«Actualizar boleta»** (`POST /recepciones/{id}/actualizar-boleta` → CoreAPI `POST /internas/boletas/{folio}/actualizar`):
+  quien la usa ve un mensaje claro y el detalle técnico (HTTP, código y mensaje de CoreAPI, y su `X-Request-ID`)
+  queda **solo en el log**.
+
+  | CoreAPI responde | Esta API responde | Mensaje |
+  |---|---|---|
+  | No contesta (conexión o tiempo) | 503 `core_no_disponible` | «No se pudo actualizar la boleta: CoreAPI no responde. Inténtalo en un momento.» |
+  | 404 `boleta_no_encontrada` | 404, el mismo código | «La boleta {folio} no existe en D365.» |
+  | 404 sin código (la ruta no existe: revisa `CORE_URL`), 401 o 403 (revisa `CORE_API_KEY`) | 502 `core_configuracion` | «No se pudo actualizar la boleta por un problema de configuración. Avisa a Sistemas.» |
+  | 409 (`boleta_inconsistente`, `recid_duplicado`) o 400 (`sitio_desconocido`, `proveedor_incompleto`…) | 409, el código de CoreAPI | «D365 trae la boleta {folio} con datos que no se pueden guardar. Avisa a Sistemas.» |
+  | 502 o 503 `dataverse_*` | Su mismo estado y código | El mensaje de CoreAPI, que ya está redactado para el usuario |
+  | 500, otro 5xx (incluido el HTML de un proxy) o cualquier otro estado | 502 `core_error` | «No se pudo actualizar la boleta {folio}. Avisa a Sistemas.» |
+
 - **Visibilidad:**
   - Admin ve todo.
   - Comprador ve sus preboletas; las incidencias de cantidad y las conciliaciones, de todas las unidades.
