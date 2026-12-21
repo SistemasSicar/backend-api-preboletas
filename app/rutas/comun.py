@@ -3,12 +3,34 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
+
+from fastapi import Response
 
 from app.dependencias import Servicios
 from app.errores import SolicitudInvalida
 from app.integraciones.dataverse import Fruta, Proveedor
 from app.servicios.comun import Operacion
 from app.usuario import Usuario
+
+ENCABEZADO_TOTAL = "X-Total-Count"
+
+# Documenta en OpenAPI el encabezado con el total de las listas que se cortan (`limite` y `desplazamiento`).
+CON_TOTAL: dict[int | str, dict[str, Any]] = {
+    200: {
+        "headers": {
+            ENCABEZADO_TOTAL: {
+                "description": "Total de filas que cumplen los filtros, sin `limite` ni `desplazamiento`.",
+                "schema": {"type": "integer"},
+            }
+        }
+    }
+}
+
+
+def poner_total(respuesta: Response, total: int) -> None:
+    """El cuerpo sigue siendo la lista de siempre; el total viaja en el encabezado (la app no lo lee)."""
+    respuesta.headers[ENCABEZADO_TOTAL] = str(total)
 
 
 def en_transaccion[T](servicios: Servicios, usuario: Usuario | None, accion: Callable[[Operacion], T]) -> T:

@@ -245,7 +245,7 @@ class ListaPreboletas(BaseModel):
     total: int = Field(description="Cuántas cumplen los filtros (puede ser más que las devueltas).")
     limite: int
     sin_filtros: bool = Field(description="True = programadas para hoy más atrasadas de días anteriores.")
-    atrasadas: int
+    atrasadas: int = Field(description="Atrasadas entre TODAS las que cumplen los filtros (no solo las del límite).")
 
 
 class PreboletaCompleta(PreboletaResumen):
@@ -532,7 +532,9 @@ class IncidenciaCantidad(BaseModel):
     preboleta_id: int
     folio: str
     preboleta_visible: bool
+    proveedor_cuenta: str
     proveedor_nombre: str
+    comprador_id: int
     comprador: str
     cajas_minimas: int
     cajas_maximas: int
@@ -540,11 +542,24 @@ class IncidenciaCantidad(BaseModel):
     cajas_acumuladas: int | None
     cajas_limite: int | None
     cajas_diferencia: int | None
+    boleta_id: int | None
     boleta_folio: str | None
     comentario: str | None
     creado_at: datetime
     resuelto_at: datetime | None
     resuelto_por: str | None
+    puede_resolver: bool = Field(
+        description="Pendiente y de cantidad: la autoriza o rechaza cualquier comprador o Admin."
+    )
+
+
+class DetalleIncidencia(IncidenciaCantidad):
+    creado_por: str = Field(
+        description="Quién la originó (el basculista que registró la carga, quien cerró a mano) o Sistema."
+    )
+    cajas_acumuladas_actual: int = Field(description="Lo que lleva hoy la preboleta (sin cargas canceladas).")
+    estado_preboleta: str
+    producto_nombre: str
 
 
 class ConciliacionPendiente(BaseModel):
@@ -644,6 +659,11 @@ class CandidataConciliacion(BaseModel):
     cajas_maximas: int
     cerrada: bool
     mismo_proveedor: bool
+    motivo: Literal["esperada", "abierta", "reciente", "busqueda"] = Field(
+        default="busqueda",
+        description="Por qué se sugiere: la que esperaba el motor, abierta del proveedor de la boleta, una de sus 2 "
+        "más recientes (no tiene abiertas) o un resultado de la búsqueda.",
+    )
 
 
 class CargaSinBoleta(BaseModel):
@@ -729,6 +749,23 @@ class GuardarTolerancia(BaseModel):
     tolerancia_pct: Annotated[Decimal, Field(ge=0, le=100, max_digits=5, decimal_places=2)]
 
 
+class UnidadIncompleta(BaseModel):
+    unidad_negocio_id: int
+    unidad: str
+    opera: bool
+    sin_tolerancia: list[FrutaCaja] = Field(description="Frutas sin tolerancia: no se pueden crear sus preboletas.")
+    sin_caja: list[FrutaCaja] = Field(
+        description="Frutas sin ninguna caja activa, permitida para la fruta y permitida en la unidad."
+    )
+
+
+class ConfiguracionIncompleta(BaseModel):
+    dataverse_disponible: bool = Field(
+        description="False = Dataverse no respondió: se revisaron solo las frutas que la base ya conoce."
+    )
+    unidades: list[UnidadIncompleta]
+
+
 class Implementacion(BaseModel):
     inicio_operacion_at: datetime | None = Field(
         description="Vacío = pausar la unidad. Sin zona horaria se interpreta en hora de México."
@@ -799,7 +836,12 @@ class PrecioDia(BaseModel):
 
 
 class MarcarLeidos(BaseModel):
-    ids: list[int] | None = Field(default=None, description="Vacío = todos mis avisos.")
+    ids: list[int] | None = Field(default=None, description="Vacío (y sin hasta_id) = todos mis avisos.")
+    hasta_id: int | None = Field(
+        default=None,
+        gt=0,
+        description="Todos mis avisos sin leer con id menor o igual (el más nuevo que se vio). No va junto con ids.",
+    )
 
 
 class Marcados(BaseModel):

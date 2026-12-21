@@ -153,7 +153,12 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
         if f.atrasadas:
             condiciones.append(ATRASADA_SQL)
     where = " AND ".join(condiciones)
-    total = con.execute(f"SELECT count(*) AS n FROM preboletas.v_preboletas v WHERE {where}", params).fetchone()
+    # Las atrasadas se cuentan sobre todas las que cumplen los filtros, no solo sobre las que caben en el límite.
+    total = con.execute(
+        f"SELECT count(*) AS n, count(*) FILTER (WHERE {ATRASADA_SQL}) AS atrasadas "
+        f"FROM preboletas.v_preboletas v WHERE {where}",
+        params,
+    ).fetchone()
     filas = con.execute(f"{_SELECT_LISTA} WHERE {where} ORDER BY {orden} LIMIT %s", [*params, f.limite]).fetchall()
     elementos = [{**dict(r), "folio": folio(r["id"])} for r in filas]
     _contar_propuestas_visibles(con, usuario, elementos)
@@ -162,7 +167,7 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
         "total": int(total["n"]) if total else 0,
         "limite": f.limite,
         "sin_filtros": f.sin_filtros,
-        "atrasadas": sum(1 for e in elementos if e["atrasada"]),
+        "atrasadas": int(total["atrasadas"]) if total else 0,
     }
 
 

@@ -13,7 +13,7 @@ from app.bd import Conexion
 from app.errores import AccesoDenegado, Conflicto, NoEncontrado, SolicitudInvalida
 from app.motor import motor_boletas
 from app.servicios import cantidad
-from app.servicios.comun import TIPOS_CONCILIACION, Operacion, cargar_preboleta, folio
+from app.servicios.comun import TIPOS_CONCILIACION, Operacion, cargar_preboleta, folio, patron_contiene
 from app.servicios.recepciones import bloquear_slot, liberar_slot
 from app.usuario import Usuario
 
@@ -25,18 +25,26 @@ def _filtro_visibilidad(usuario: Usuario) -> tuple[str, tuple[Any, ...]]:
     return "i.unidad_negocio_id = %s", (usuario.unidad_negocio_id,)
 
 
-def listar(con: Conexion, usuario: Usuario) -> dict[str, list[dict[str, Any]]]:
+def listar(con: Conexion, usuario: Usuario, proveedor: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Pendientes (todas) y las últimas 50 resueltas. `proveedor` filtra las dos por nombre o cuenta de la boleta."""
     filtro, params = _filtro_visibilidad(usuario)
+    texto = (proveedor or "").strip()
+    por_proveedor = ""
+    params_proveedor: tuple[Any, ...] = ()
+    if texto:
+        por_proveedor = " AND (b.proveedor_nombre ILIKE %s ESCAPE '\\' OR b.proveedor_cuenta ILIKE %s ESCAPE '\\')"
+        params_proveedor = (patron_contiene(texto),) * 2
     pendientes = con.execute(
         f"""
         SELECT v.*, u.nombre AS unidad
           FROM preboletas.v_conciliacion v
           JOIN preboletas.incidencias i ON i.id = v.incidencia_id
+          JOIN core.boletas b ON b.id = v.boleta_id
           JOIN core.unidades_negocio u ON u.id = v.unidad_negocio_id
-         WHERE {filtro}
+         WHERE {filtro}{por_proveedor}
          ORDER BY v.creado_at
         """,
-        params,
+        (*params, *params_proveedor),
     ).fetchall()
     resueltas = con.execute(
         f"""
@@ -49,11 +57,11 @@ def listar(con: Conexion, usuario: Usuario) -> dict[str, list[dict[str, Any]]]:
           JOIN core.unidades_negocio u ON u.id = i.unidad_negocio_id
           LEFT JOIN core.colaboradores c ON c.id = i.resuelto_por_id
           LEFT JOIN preboletas.recepciones rc ON rc.id = i.conciliada_con_recepcion_id
-         WHERE i.tipo = ANY(%s) AND i.estado <> 'pendiente' AND {filtro}
+         WHERE i.tipo = ANY(%s) AND i.estado <> 'pendiente' AND {filtro}{por_proveedor}
          ORDER BY i.resuelto_at DESC NULLS LAST, i.id DESC
          LIMIT 50
         """,
-        (list(TIPOS_CONCILIACION), *params),
+        (list(TIPOS_CONCILIACION), *params, *params_proveedor),
     ).fetchall()
     lista_p = []
     for f in pendientes:
@@ -106,17 +114,7 @@ def detalle(con: Conexion, usuario: Usuario, incidencia_id: int) -> dict[str, An
     # Candidatos solo para quien puede ligar la boleta ahora (S2): resuelta o sin permiso no hacen falta, y
     # listarían preboletas y cargas de otros compradores.
     if puede_resolver:
-        # Pocas sugerencias: la preboleta que esperaba el motor y las del mismo proveedor de la boleta.
-        # Las demás se encuentran con la búsqueda (GET /conciliaciones/{id}/preboletas).
-        preboletas = _candidatas(
-            con,
-            b["unidad_negocio_id"],
-            b["proveedor_cuenta"],
-            "(proveedor_cuenta = %(proveedor)s OR id = %(sugerida)s)",
-            {"sugerida": inc["preboleta_id"]},
-            limite=SUGERENCIAS,
-            sugerida_primero=inc["preboleta_id"],
-        )
+        preboletas = sugerencias(con, b["unidad_negocio_id"], b["proveedor_cuenta"], inc["preboleta_id"])
         cargas = con.execute(
             """
             SELECT r.id, r.preboleta_id, r.cajas_declaradas, r.ingreso_at, r.via,
@@ -147,18 +145,56 @@ def detalle(con: Conexion, usuario: Usuario, incidencia_id: int) -> dict[str, An
     }
 
 
-SUGERENCIAS = 5
+SUGERENCIAS_ABIERTAS = 10
+SUGERENCIAS_RECIENTES = 2
 _FOLIO = re.compile(r"^(?:pb)?[\s-]*0*(\d{1,9})$", re.IGNORECASE)
+
+
+def sugerencias(
+    con: Conexion, unidad_negocio_id: int, proveedor_cuenta: str | None, esperada_id: int | None
+) -> list[dict[str, Any]]:
+    """
+    Candidatas para ligar la boleta, en este orden (D2 del lote 3):
+      1. la preboleta que esperaba el motor (la del camión en báscula), si la hay;
+      2. las NO terminadas del proveedor de la boleta en su unidad, las más recientes primero (hasta 10);
+      3. si ese proveedor no tiene abiertas, sus 2 más recientes (terminadas).
+    Las demás se encuentran con la búsqueda (GET /conciliaciones/{id}/preboletas).
+    """
+    lista: list[dict[str, Any]] = []
+    if esperada_id is not None:
+        lista += [
+            {**p, "motivo": "esperada"}
+            for p in _candidatas(
+                con, unidad_negocio_id, proveedor_cuenta, "id = %(esperada)s", {"esperada": esperada_id}, limite=1
+            )
+        ]
+    if proveedor_cuenta:
+        sin_esperada = "proveedor_cuenta = %(proveedor)s AND id IS DISTINCT FROM %(esperada)s"
+        abiertas = _candidatas(
+            con,
+            unidad_negocio_id,
+            proveedor_cuenta,
+            f"{sin_esperada} AND cerrada_at IS NULL",
+            {"esperada": esperada_id},
+            limite=SUGERENCIAS_ABIERTAS,
+        )
+        if abiertas:
+            lista += [{**p, "motivo": "abierta"} for p in abiertas]
+        else:
+            recientes = _candidatas(
+                con,
+                unidad_negocio_id,
+                proveedor_cuenta,
+                sin_esperada,
+                {"esperada": esperada_id},
+                limite=SUGERENCIAS_RECIENTES,
+            )
+            lista += [{**p, "motivo": "reciente"} for p in recientes]
+    return lista
 
 
 def _puede_resolver(usuario: Usuario, inc: dict[str, Any]) -> bool:
     return inc["estado"] == "pendiente" and usuario.puede_conciliar(inc["tipo"], inc["unidad_negocio_id"])
-
-
-def patron_contiene(texto: str) -> str:
-    """Patrón ILIKE «contiene» con %, _ y \\ escapados: el texto del usuario se busca tal cual, sin comodines."""
-    escapado = texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escapado}%"
 
 
 def id_de_folio(texto: str) -> int | None:

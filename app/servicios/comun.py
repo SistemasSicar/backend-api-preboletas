@@ -54,6 +54,12 @@ def folio(preboleta_id: int) -> str:
     return f"PB-{preboleta_id:04d}"
 
 
+def patron_contiene(texto: str) -> str:
+    """Patrón ILIKE «contiene» con %, _ y \\ escapados: el texto del usuario se busca tal cual, sin comodines."""
+    escapado = texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escapado}%"
+
+
 def dinero(valor: Decimal | float | None) -> str:
     return "—" if valor is None else f"${Decimal(valor):,.2f}"
 

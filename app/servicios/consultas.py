@@ -5,12 +5,13 @@ cantidad, propuestas y avisos. Cada una aplica la visibilidad del rol.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
 from app.bd import Conexion
-from app.errores import AccesoDenegado, SolicitudInvalida
-from app.servicios.comun import folio
+from app.errores import AccesoDenegado, NoEncontrado, SolicitudInvalida
+from app.servicios.comun import folio, patron_contiene
 from app.servicios.preboletas import (
     SELECT_PROPUESTAS,
     filtro_movimientos_de_propuestas,
@@ -116,57 +117,152 @@ def movimientos(
 # ----------------------------------------------------------------------
 # Incidencias de cantidad (y cierres a mano)
 # ----------------------------------------------------------------------
-def incidencias_cantidad(con: Conexion, usuario: Usuario, estado: str | None) -> list[dict[str, Any]]:
-    """Las resuelve cualquier comprador de cualquier unidad, o un Admin: se listan todas las unidades."""
+TIPOS_INCIDENCIA_CANTIDAD = ("sobre_entrega", "faltante", "cierre_manual")
+
+
+@dataclass(frozen=True)
+class FiltrosIncidencias:
+    """
+    Todo opcional: sin filtros, la lista de siempre (las 300 más recientes, pendientes primero).
+    Las fechas (días de México, por `creado_at`) NO esconden las pendientes: esas se ven siempre (D1).
+    """
+
+    estado: str | None = None
+    desde: date | None = None
+    hasta: date | None = None
+    unidad_negocio_id: int | None = None
+    comprador_id: int | None = None
+    tipos: tuple[str, ...] = ()
+    proveedor: str | None = None
+    limite: int = 300
+    desplazamiento: int = 0
+
+
+_SELECT_INCIDENCIAS = """
+    SELECT i.id, i.tipo, i.estado, i.unidad_negocio_id, u.nombre AS unidad, i.preboleta_id,
+           p.proveedor_cuenta, p.proveedor_nombre, p.comprador_id, COALESCE(cc.nombre, cc.correo) AS comprador,
+           p.cajas_minimas, p.cajas_maximas, p.cajas_negociadas,
+           i.cajas_acumuladas, i.cajas_limite, i.cajas_diferencia, i.boleta_id, b.folio AS boleta_folio,
+           i.comentario, i.creado_at, i.resuelto_at, COALESCE(cr.nombre, cr.correo) AS resuelto_por
+"""
+_DESDE_INCIDENCIAS = """
+      FROM preboletas.incidencias i
+      JOIN preboletas.preboletas p ON p.id = i.preboleta_id
+      JOIN core.unidades_negocio u ON u.id = i.unidad_negocio_id
+      JOIN core.colaboradores cc ON cc.id = p.comprador_id
+      LEFT JOIN core.colaboradores cr ON cr.id = i.resuelto_por_id
+      LEFT JOIN core.boletas b ON b.id = i.boleta_id
+"""
+
+
+def _solo_compradores_y_admin(usuario: Usuario) -> None:
     if not (usuario.es_comprador or usuario.es_admin):
         raise AccesoDenegado("Las incidencias de cantidad las ven los compradores y los Admin.")
-    params: list[Any] = []
-    filtro = ""
-    if estado:
-        filtro = "AND i.estado = %s"
-        params.append(estado)
+
+
+def _incidencia_a_dict(usuario: Usuario, f: Any) -> dict[str, Any]:
+    return {
+        **dict(f),
+        "folio": folio(f["preboleta_id"]),
+        # Ver el detalle de la preboleta sigue la regla general (solo el dueño, la unidad o Admin).
+        "preboleta_visible": usuario.puede_ver_preboleta(f["comprador_id"], f["unidad_negocio_id"]),
+        # La resuelve cualquier comprador o Admin; el cierre a mano solo queda registrado.
+        "puede_resolver": f["estado"] == "pendiente" and f["tipo"] in ("sobre_entrega", "faltante"),
+    }
+
+
+def incidencias_cantidad(con: Conexion, usuario: Usuario, f: FiltrosIncidencias) -> tuple[list[dict[str, Any]], int]:
+    """
+    Las resuelve cualquier comprador de cualquier unidad, o un Admin: se listan todas las unidades.
+    Devuelve la página pedida y el total que cumple los filtros.
+    """
+    _solo_compradores_y_admin(usuario)
+    if f.desde and f.hasta and f.desde > f.hasta:
+        raise SolicitudInvalida("La fecha «Desde» no puede ser posterior a «Hasta».")
+    condiciones = ["i.tipo = ANY(%s)"]
+    params: list[Any] = [list(f.tipos or TIPOS_INCIDENCIA_CANTIDAD)]
+    if f.estado:
+        condiciones.append("i.estado = %s")
+        params.append(f.estado)
+    if f.desde or f.hasta:
+        rango = []
+        if f.desde:
+            rango.append("i.creado_at >= (%s::date::timestamp AT TIME ZONE 'America/Mexico_City')")
+            params.append(f.desde)
+        if f.hasta:
+            rango.append("i.creado_at < ((%s::date + 1)::timestamp AT TIME ZONE 'America/Mexico_City')")
+            params.append(f.hasta)
+        # D1: las pendientes se ven siempre, sea cual sea su fecha (el globito de la pestaña las cuenta todas).
+        condiciones.append(f"(i.estado = 'pendiente' OR ({' AND '.join(rango)}))")
+    if f.unidad_negocio_id is not None:
+        condiciones.append("i.unidad_negocio_id = %s")
+        params.append(f.unidad_negocio_id)
+    if f.comprador_id is not None:
+        condiciones.append("p.comprador_id = %s")
+        params.append(f.comprador_id)
+    proveedor = (f.proveedor or "").strip()
+    if proveedor:
+        condiciones.append("(p.proveedor_nombre ILIKE %s ESCAPE '\\' OR p.proveedor_cuenta ILIKE %s ESCAPE '\\')")
+        params += [patron_contiene(proveedor)] * 2
+    where = " AND ".join(condiciones)
+    total = con.execute(f"SELECT count(*) AS n {_DESDE_INCIDENCIAS} WHERE {where}", params).fetchone()
     filas = con.execute(
         f"""
-        SELECT i.id, i.tipo, i.estado, i.unidad_negocio_id, u.nombre AS unidad, i.preboleta_id,
-               p.proveedor_nombre, p.comprador_id, COALESCE(cc.nombre, cc.correo) AS comprador,
-               p.cajas_minimas, p.cajas_maximas, p.cajas_negociadas,
-               i.cajas_acumuladas, i.cajas_limite, i.cajas_diferencia, i.boleta_id, b.folio AS boleta_folio,
-               i.comentario, i.creado_at, i.resuelto_at, COALESCE(cr.nombre, cr.correo) AS resuelto_por
-          FROM preboletas.incidencias i
-          JOIN preboletas.preboletas p ON p.id = i.preboleta_id
-          JOIN core.unidades_negocio u ON u.id = i.unidad_negocio_id
-          JOIN core.colaboradores cc ON cc.id = p.comprador_id
-          LEFT JOIN core.colaboradores cr ON cr.id = i.resuelto_por_id
-          LEFT JOIN core.boletas b ON b.id = i.boleta_id
-         WHERE i.tipo IN ('sobre_entrega', 'faltante', 'cierre_manual') {filtro}
-         ORDER BY (i.estado = 'pendiente') DESC, i.creado_at DESC
-         LIMIT 300
+        {_SELECT_INCIDENCIAS} {_DESDE_INCIDENCIAS}
+         WHERE {where}
+         ORDER BY (i.estado = 'pendiente') DESC, i.creado_at DESC, i.id DESC
+         LIMIT %s OFFSET %s
         """,
-        params,
+        [*params, f.limite, f.desplazamiento],
     ).fetchall()
-    return [
-        {
-            **dict(f),
-            "folio": folio(f["preboleta_id"]),
-            # Ver el detalle de la preboleta sigue la regla general (solo el dueño, la unidad o Admin).
-            "preboleta_visible": usuario.puede_ver_preboleta(f["comprador_id"], f["unidad_negocio_id"]),
-        }
-        for f in filas
-    ]
+    return [_incidencia_a_dict(usuario, x) for x in filas], int(total["n"]) if total else 0
+
+
+def incidencia_cantidad(con: Conexion, usuario: Usuario, incidencia_id: int) -> dict[str, Any]:
+    """
+    Una incidencia de cantidad (o cierre a mano) para el modal: lo de la lista, quién la originó (el movimiento
+    con que nació; vacío = Sistema) y cómo va hoy su preboleta. Las de conciliación no salen aquí (404).
+    """
+    _solo_compradores_y_admin(usuario)
+    fila = con.execute(
+        f"""
+        {_SELECT_INCIDENCIAS},
+               COALESCE(co.nombre, co.correo, 'Sistema') AS creado_por,
+               v.cajas_acumuladas AS cajas_acumuladas_actual, v.estado AS estado_preboleta, v.producto_nombre
+        {_DESDE_INCIDENCIAS}
+          JOIN preboletas.v_preboletas v ON v.id = i.preboleta_id
+          LEFT JOIN LATERAL (
+                SELECT m.colaborador_id FROM preboletas.movimientos m
+                 WHERE m.incidencia_id = i.id AND m.tipo = 'incidencia_' || i.tipo
+                 ORDER BY m.ocurrido_at, m.id
+                 LIMIT 1
+               ) origen ON true
+          LEFT JOIN core.colaboradores co ON co.id = origen.colaborador_id
+         WHERE i.id = %s AND i.tipo = ANY(%s)
+        """,
+        (incidencia_id, list(TIPOS_INCIDENCIA_CANTIDAD)),
+    ).fetchone()
+    if fila is None:
+        raise NoEncontrado("La incidencia no existe.")
+    return _incidencia_a_dict(usuario, fila)
 
 
 # ----------------------------------------------------------------------
 # Propuestas de precio
 # ----------------------------------------------------------------------
-def propuestas(con: Conexion, usuario: Usuario, estado: str | None) -> list[dict[str, Any]]:
+def propuestas(
+    con: Conexion, usuario: Usuario, estado: str | None, *, limite: int = 300, desplazamiento: int = 0
+) -> tuple[list[dict[str, Any]], int]:
     """
     Solo las que el usuario puede ver (D2): Admin, autorizar_precios en la unidad de la propuesta, quien la
     propuso y el comprador dueño de la preboleta. Cada fila dice si quien consulta puede autorizarla.
+    Devuelve la página pedida y el total visible.
     """
     filtro, params = filtro_propuestas(usuario)
     if estado:
         filtro += " AND pp.estado = %s"
         params.append(estado)
+    total = con.execute(f"SELECT count(*) AS n FROM ({SELECT_PROPUESTAS} WHERE {filtro}) x", params).fetchone()
     filas = con.execute(
         f"""
         SELECT x.*, vr.precio_kg_efectivo AS precio_vigente_carga, vr.tipo_pago_efectivo AS tipo_vigente_carga,
@@ -174,10 +270,10 @@ def propuestas(con: Conexion, usuario: Usuario, estado: str | None) -> list[dict
           FROM ({SELECT_PROPUESTAS} WHERE {filtro}) x
           JOIN preboletas.v_preboletas vp ON vp.id = x.preboleta_id
           LEFT JOIN preboletas.v_recepciones vr ON vr.recepcion_id = x.recepcion_id
-         ORDER BY (x.estado = 'pendiente') DESC, x.propuesto_at DESC
-         LIMIT 300
+         ORDER BY (x.estado = 'pendiente') DESC, x.propuesto_at DESC, x.id DESC
+         LIMIT %s OFFSET %s
         """,
-        params,
+        [*params, limite, desplazamiento],
     ).fetchall()
     resultado = []
     for f in filas:
@@ -195,7 +291,7 @@ def propuestas(con: Conexion, usuario: Usuario, estado: str | None) -> list[dict
         d["es_propia"] = propia
         d["preboleta_visible"] = usuario.puede_ver_preboleta(d["comprador_id"], d["unidad_negocio_id"])
         resultado.append(d)
-    return resultado
+    return resultado, int(total["n"]) if total else 0
 
 
 # ----------------------------------------------------------------------
@@ -229,15 +325,20 @@ _SELECT_AVISOS = """
 """
 
 
-def avisos(con: Conexion, usuario: Usuario, *, todos: bool, limite: int) -> list[dict[str, Any]]:
+def avisos(
+    con: Conexion, usuario: Usuario, *, todos: bool, limite: int, desplazamiento: int = 0
+) -> tuple[list[dict[str, Any]], int]:
+    """Mis avisos de la campana (o, para un Admin, los de todos). Devuelve la página pedida y el total."""
     if todos and not usuario.es_admin:
         raise AccesoDenegado("Solo un Admin ve todos los envíos.")
     where = "n.canal = 'app'" + ("" if todos else " AND n.destinatario_id = %s")
     params: list[Any] = [] if todos else [usuario.colaborador_id]
+    total = con.execute(f"SELECT count(*) AS n FROM preboletas.notificaciones n WHERE {where}", params).fetchone()
     filas = con.execute(
-        f"{_SELECT_AVISOS} WHERE {where} ORDER BY n.creado_at DESC, n.id DESC LIMIT %s", [*params, limite]
+        f"{_SELECT_AVISOS} WHERE {where} ORDER BY n.creado_at DESC, n.id DESC LIMIT %s OFFSET %s",
+        [*params, limite, desplazamiento],
     ).fetchall()
-    return [
+    lista = [
         {
             **dict(f),
             "folio": folio(f["preboleta_id"]) if f["preboleta_id"] else None,
@@ -245,6 +346,7 @@ def avisos(con: Conexion, usuario: Usuario, *, todos: bool, limite: int) -> list
         }
         for f in filas
     ]
+    return lista, int(total["n"]) if total else 0
 
 
 def avisos_sin_leer(con: Conexion, usuario: Usuario) -> int:
@@ -256,10 +358,21 @@ def avisos_sin_leer(con: Conexion, usuario: Usuario) -> int:
     return int(fila["n"]) if fila else 0
 
 
-def marcar_leidos(con: Conexion, usuario: Usuario, ids: list[int] | None) -> int:
-    """Marca como leídos los avisos indicados (o todos los míos si no se indican)."""
-    filtro = "" if ids is None else " AND id = ANY(%s)"
-    params: list[Any] = [usuario.colaborador_id] + ([] if ids is None else [ids])
+def marcar_leidos(con: Conexion, usuario: Usuario, ids: list[int] | None, hasta_id: int | None = None) -> int:
+    """
+    Marca como leídos mis avisos: los indicados (`ids`), todos hasta un id (`hasta_id`, el más nuevo que vio la
+    persona: incluye los viejos que no cabían en la lista) o, sin ninguno de los dos, todos los míos.
+    """
+    if ids is not None and hasta_id is not None:
+        raise SolicitudInvalida("Manda «ids» o «hasta_id», no los dos.", codigo="validacion")
+    filtro = ""
+    params: list[Any] = [usuario.colaborador_id]
+    if ids is not None:
+        filtro = " AND id = ANY(%s)"
+        params.append(ids)
+    elif hasta_id is not None:
+        filtro = " AND id <= %s"
+        params.append(hasta_id)
     cursor = con.execute(
         "UPDATE preboletas.notificaciones SET leida_at = now() WHERE destinatario_id = %s AND canal = 'app' "
         f"AND leida_at IS NULL{filtro}",
