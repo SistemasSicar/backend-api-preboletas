@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Depends, Query, status
 
 from app.dependencias import ServiciosDep, UsuarioActual
 from app.errores import RESPUESTAS_COMUNES, AccesoDenegado, NoEncontrado, RespuestaError
@@ -19,6 +20,7 @@ from app.esquemas.modelos import (
     Creado,
     DetallePreboleta,
     EdicionPreboleta,
+    FrutaD365,
     ListaPreboletas,
     Motivo,
     NuevaEntrada,
@@ -41,10 +43,7 @@ _409: dict[int | str, dict[str, Any]] = {
 }
 
 
-@router.get("/preboletas", response_model=ListaPreboletas, summary="Preboletas visibles para tu rol")
-def listar(
-    usuario: UsuarioActual,
-    servicios: ServiciosDep,
+def filtros_lista(
     unidad_negocio_id: int | None = None,
     comprador_id: int | None = None,
     proveedor_cuenta: str | None = None,
@@ -56,6 +55,41 @@ def listar(
         description="true = solo las atrasadas (fecha de llegada pasada y sin cerrar; "
         "la misma regla del campo `atrasada`). Cuenta como filtro.",
     ),
+    folio: str | None = Query(
+        default=None, max_length=20, description="`PB-0012`, `pb 12` o `12` (exacto). Si no es un folio: 400."
+    ),
+    proveedor: str | None = Query(default=None, max_length=100, description="Nombre o cuenta (contiene)."),
+    producto_codigo: str | None = Query(default=None, max_length=40, description="Fruta (número de artículo)."),
+    tipo_fecha: Literal["llegada", "creacion"] = Query(
+        default="llegada",
+        description="A qué fecha aplican `desde` y `hasta`: la programada (`fecha_llegada`) o el día de México en "
+        "que se creó. Sola no cuenta como filtro.",
+    ),
+) -> preboletas.Filtros:
+    """Filtros de la lista, compartidos con la exportación. Todos opcionales."""
+    return preboletas.Filtros(
+        unidad_negocio_id=unidad_negocio_id,
+        comprador_id=comprador_id,
+        proveedor_cuenta=proveedor_cuenta,
+        desde=desde,
+        hasta=hasta,
+        estados=tuple(estados),
+        atrasadas=atrasadas,
+        folio=(folio or "").strip() or None,
+        proveedor=(proveedor or "").strip() or None,
+        producto_codigo=(producto_codigo or "").strip() or None,
+        tipo_fecha=tipo_fecha,
+    )
+
+
+FiltrosLista = Annotated[preboletas.Filtros, Depends(filtros_lista)]
+
+
+@router.get("/preboletas", response_model=ListaPreboletas, summary="Preboletas visibles para tu rol")
+def listar(
+    usuario: UsuarioActual,
+    servicios: ServiciosDep,
+    filtros: FiltrosLista,
     limite: int = Query(default=100, ge=1, le=500),
 ) -> ListaPreboletas:
     """
@@ -64,18 +98,15 @@ def listar(
     y se combina con los demás filtros.
     Admin ve todas; Comprador, las suyas; Basculista, las de su unidad.
     """
-    f = preboletas.Filtros(
-        unidad_negocio_id=unidad_negocio_id,
-        comprador_id=comprador_id,
-        proveedor_cuenta=proveedor_cuenta,
-        desde=desde,
-        hasta=hasta,
-        estados=tuple(estados),
-        atrasadas=atrasadas,
-        limite=limite,
-    )
     with servicios.bd.transaccion() as con:
-        return ListaPreboletas.model_validate(preboletas.listar(con, usuario, f))
+        return ListaPreboletas.model_validate(preboletas.listar(con, usuario, replace(filtros, limite=limite)))
+
+
+@router.get("/preboletas/frutas", response_model=list[FrutaD365], summary="Frutas de tus preboletas (para filtrar)")
+def frutas(usuario: UsuarioActual, servicios: ServiciosDep) -> list[FrutaD365]:
+    """Las frutas distintas de las preboletas que puedes ver, con su nombre más reciente. No consulta Dataverse."""
+    with servicios.bd.transaccion() as con:
+        return [FrutaD365.model_validate(f) for f in preboletas.frutas_visibles(con, usuario)]
 
 
 @router.post(
