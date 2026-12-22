@@ -6,14 +6,20 @@ marca como no relacionadas (descartar, con comentario obligatorio).
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from app.bd import Conexion
 from app.errores import AccesoDenegado, Conflicto, NoEncontrado, SolicitudInvalida
 from app.motor import motor_boletas
 from app.servicios import cantidad
-from app.servicios.comun import TIPOS_CONCILIACION, Operacion, cargar_preboleta, folio, patron_contiene
+from app.servicios.comun import (
+    TIPOS_CONCILIACION,
+    Operacion,
+    cargar_preboleta,
+    folio,
+    patron_contiene,
+)
+from app.servicios.comun import id_de_folio as id_de_folio
 from app.servicios.recepciones import bloquear_slot, liberar_slot
 from app.usuario import Usuario
 
@@ -147,7 +153,6 @@ def detalle(con: Conexion, usuario: Usuario, incidencia_id: int) -> dict[str, An
 
 SUGERENCIAS_ABIERTAS = 10
 SUGERENCIAS_RECIENTES = 2
-_FOLIO = re.compile(r"^(?:pb)?[\s-]*0*(\d{1,9})$", re.IGNORECASE)
 
 
 def sugerencias(
@@ -195,12 +200,6 @@ def sugerencias(
 
 def _puede_resolver(usuario: Usuario, inc: dict[str, Any]) -> bool:
     return inc["estado"] == "pendiente" and usuario.puede_conciliar(inc["tipo"], inc["unidad_negocio_id"])
-
-
-def id_de_folio(texto: str) -> int | None:
-    """`PB-0123`, `pb 123`, `PB123` o `123` → 123. Otra cosa → None."""
-    m = _FOLIO.match(texto.strip())
-    return int(m.group(1)) if m and int(m.group(1)) > 0 else None
 
 
 def _candidatas(

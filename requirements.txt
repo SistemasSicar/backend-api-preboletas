@@ -12,3 +12,5 @@ httpx==0.28.1
 # Dataverse directo (credencial de cliente). El SDK es joven: versión fija.
 PowerPlatform-Dataverse-Client==1.1.0
 azure-identity==1.27.0
+# Exportar la lista de preboletas a Excel (.xlsx). Python puro, sin dependencias propias.
+XlsxWriter==3.3.7

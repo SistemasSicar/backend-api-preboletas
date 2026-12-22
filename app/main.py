@@ -36,7 +36,7 @@ from app.integraciones.core_api import ClienteCoreApi
 from app.integraciones.dataverse import ConsultorDataverse
 from app.integraciones.expo_push import ExpoPush
 from app.motor.escucha import CANAL_BOLETAS, Barrido, EscuchaPg, procesar_aviso_boleta
-from app.rutas import catalogos, configuracion, consultas, incidencias, preboletas, sesion
+from app.rutas import boletas, catalogos, configuracion, consultas, incidencias, preboletas, sesion
 from app.seguridad.token import LlavesMicrosoft, ValidadorToken
 from app.servicios.comun import CANAL_EVENTOS
 from app.trabajos.envio_notificaciones import EnvioNotificaciones
@@ -163,7 +163,7 @@ def crear_app(
         return respuesta
 
     registrar_manejadores(app)
-    for modulo in (sesion, catalogos, preboletas, incidencias, configuracion, consultas):
+    for modulo in (sesion, catalogos, preboletas, boletas, incidencias, configuracion, consultas):
         app.include_router(modulo.router)
 
     @app.get("/salud", response_model=Salud, tags=["Salud"], summary="Verificar que el servicio está arriba")

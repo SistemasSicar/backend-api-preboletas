@@ -11,8 +11,8 @@ packages = ["app", "scripts", "tests"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-# El SDK de Dataverse y azure-identity no publican tipos completos.
-module = ["PowerPlatform.*", "azure.*"]
+# El SDK de Dataverse, azure-identity y XlsxWriter no publican tipos completos.
+module = ["PowerPlatform.*", "azure.*", "xlsxwriter.*"]
 ignore_missing_imports = true
 
 [tool.ruff]

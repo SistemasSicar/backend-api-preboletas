@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, Literal
 
 from app.bd import Conexion
 from app.config import CLAVE_APP, Configuracion
@@ -23,10 +23,12 @@ from app.servicios.comun import (
     cargar_preboleta,
     folio,
     hoy,
+    id_de_folio,
     kilos,
     nombre_colaborador,
     nombre_tipo_pago,
     nombre_unidad,
+    patron_contiene,
     precio_txt,
 )
 from app.usuario import PERMISO_AUTORIZAR, ROL_ADMIN, ROL_COMPRADOR, Usuario
@@ -98,12 +100,29 @@ class Filtros:
     estados: tuple[str, ...] = ()
     atrasadas: bool = False
     limite: int = 100
+    folio: str | None = None
+    # Nombre o cuenta, «contiene» (proveedor_cuenta es la cuenta exacta).
+    proveedor: str | None = None
+    producto_codigo: str | None = None
+    # A qué fecha aplican `desde` y `hasta`: la programada (fecha_llegada) o el día de México en que se creó.
+    tipo_fecha: Literal["llegada", "creacion"] = "llegada"
 
     @property
     def sin_filtros(self) -> bool:
-        """Sin filtros = las programadas para hoy más las atrasadas (la unidad no cuenta como filtro)."""
+        """
+        Sin filtros = las programadas para hoy más las atrasadas. La unidad no cuenta como filtro, ni
+        `tipo_fecha` sin fechas.
+        """
         return not (
-            self.comprador_id or self.proveedor_cuenta or self.desde or self.hasta or self.estados or self.atrasadas
+            self.comprador_id
+            or self.proveedor_cuenta
+            or self.desde
+            or self.hasta
+            or self.estados
+            or self.atrasadas
+            or self.folio
+            or self.proveedor
+            or self.producto_codigo
         )
 
 
@@ -122,7 +141,12 @@ _SELECT_LISTA = f"""
 """
 
 
-def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
+# Siempre de la más reciente a la más antigua: primero las de hoy (la recién creada arriba), luego las atrasadas.
+_ORDEN_LISTA = "fecha_llegada DESC, id DESC"
+
+
+def _condiciones(usuario: Usuario, f: Filtros) -> tuple[str, list[Any]]:
+    """WHERE (alias v) de lo que el usuario puede ver y cumple los filtros. Lo usan la lista y la exportación."""
     if f.desde and f.hasta and f.desde > f.hasta:
         raise SolicitudInvalida("La fecha «desde» no puede ser posterior a «hasta».")
     visible, params = filtro_visibilidad(usuario)
@@ -130,8 +154,6 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
     if f.unidad_negocio_id is not None:
         condiciones.append("v.unidad_negocio_id = %s")
         params.append(f.unidad_negocio_id)
-    # Siempre de la más reciente a la más antigua: primero las de hoy (la recién creada arriba), luego las atrasadas.
-    orden = "v.fecha_llegada DESC, v.id DESC"
     if f.sin_filtros:
         condiciones.append(f"(v.fecha_llegada = core.hoy() OR {ATRASADA_SQL})")
     else:
@@ -141,25 +163,52 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
         if f.proveedor_cuenta:
             condiciones.append("v.proveedor_cuenta = %s")
             params.append(f.proveedor_cuenta)
+        if f.folio:
+            preboleta_id = id_de_folio(f.folio)
+            if preboleta_id is None:
+                raise SolicitudInvalida(f"«{f.folio}» no es un folio. Escribe PB-0012 o 12.")
+            condiciones.append("v.id = %s")
+            params.append(preboleta_id)
+        if f.proveedor:
+            condiciones.append("(v.proveedor_nombre ILIKE %s ESCAPE '\\' OR v.proveedor_cuenta ILIKE %s ESCAPE '\\')")
+            params += [patron_contiene(f.proveedor)] * 2
+        if f.producto_codigo:
+            condiciones.append("v.producto_codigo = %s")
+            params.append(f.producto_codigo)
+        por_creacion = f.tipo_fecha == "creacion"
         if f.desde:
-            condiciones.append("v.fecha_llegada >= %s")
+            condiciones.append(
+                "v.creado_at >= (%s::date::timestamp AT TIME ZONE 'America/Mexico_City')"
+                if por_creacion
+                else "v.fecha_llegada >= %s"
+            )
             params.append(f.desde)
         if f.hasta:
-            condiciones.append("v.fecha_llegada <= %s")
+            condiciones.append(
+                "v.creado_at < ((%s::date + 1)::timestamp AT TIME ZONE 'America/Mexico_City')"
+                if por_creacion
+                else "v.fecha_llegada <= %s"
+            )
             params.append(f.hasta)
         if f.estados:
             condiciones.append("v.estado = ANY(%s)")
             params.append(list(f.estados))
         if f.atrasadas:
             condiciones.append(ATRASADA_SQL)
-    where = " AND ".join(condiciones)
+    return " AND ".join(condiciones), params
+
+
+def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
+    where, params = _condiciones(usuario, f)
     # Las atrasadas se cuentan sobre todas las que cumplen los filtros, no solo sobre las que caben en el límite.
     total = con.execute(
         f"SELECT count(*) AS n, count(*) FILTER (WHERE {ATRASADA_SQL}) AS atrasadas "
         f"FROM preboletas.v_preboletas v WHERE {where}",
         params,
     ).fetchone()
-    filas = con.execute(f"{_SELECT_LISTA} WHERE {where} ORDER BY {orden} LIMIT %s", [*params, f.limite]).fetchall()
+    filas = con.execute(
+        f"SELECT x.* FROM ({_SELECT_LISTA} WHERE {where}) x ORDER BY {_ORDEN_LISTA} LIMIT %s", [*params, f.limite]
+    ).fetchall()
     elementos = [{**dict(r), "folio": folio(r["id"])} for r in filas]
     _contar_propuestas_visibles(con, usuario, elementos)
     return {
@@ -169,6 +218,62 @@ def listar(con: Conexion, usuario: Usuario, f: Filtros) -> dict[str, Any]:
         "sin_filtros": f.sin_filtros,
         "atrasadas": int(total["atrasadas"]) if total else 0,
     }
+
+
+# Más filas que esto no se exportan (400): nunca se corta en silencio.
+MAX_FILAS_EXPORTAR = 10_000
+
+
+def ve_totales(usuario: Usuario) -> bool:
+    """Totales en dinero de la lista: Admin y Comprador. El basculista ve el precio, no los totales (lote 4, D5)."""
+    return usuario.es_admin or usuario.es_comprador
+
+
+def para_exportar(con: Conexion, usuario: Usuario, f: Filtros) -> list[dict[str, Any]]:
+    """
+    TODAS las preboletas que cumplen los filtros (sin `limite`), con la visibilidad y el orden de la lista. Las
+    fechas *_mx van en hora de México, sin zona. Los totales solo van en las propias (o todas, para un Admin): quien
+    es comprador y basculista a la vez no los recibe de las demás de su unidad.
+    """
+    where, params = _condiciones(usuario, f)
+    total = con.execute(f"SELECT count(*) AS n FROM preboletas.v_preboletas v WHERE {where}", params).fetchone()
+    n = int(total["n"]) if total else 0
+    if n > MAX_FILAS_EXPORTAR:
+        raise SolicitudInvalida(
+            f"El filtro da {n:,} preboletas y el máximo para exportar es {MAX_FILAS_EXPORTAR:,}. Acota las fechas.",
+            codigo="demasiadas_filas",
+        )
+    filas = con.execute(
+        f"""
+        SELECT x.*, x.primera_carga_at AT TIME ZONE 'America/Mexico_City' AS primera_carga_mx,
+               x.creado_at AT TIME ZONE 'America/Mexico_City' AS creado_mx,
+               x.cerrada_at AT TIME ZONE 'America/Mexico_City' AS cerrada_mx
+          FROM ({_SELECT_LISTA} WHERE {where}) x
+         ORDER BY {_ORDEN_LISTA}
+        """,
+        params,
+    ).fetchall()
+    elementos = [{**dict(r), "folio": folio(r["id"])} for r in filas]
+    _contar_propuestas_visibles(con, usuario, elementos)
+    for e in elementos:
+        if not usuario.es_dueno(e["comprador_id"]):
+            e["total_estimado"] = e["total_recibido"] = None
+    return elementos
+
+
+def frutas_visibles(con: Conexion, usuario: Usuario) -> list[dict[str, Any]]:
+    """Frutas de las preboletas que el usuario puede ver (para el filtro), con su nombre más reciente. Sin Dataverse."""
+    visible, params = filtro_visibilidad(usuario, "p")
+    filas = con.execute(
+        f"""
+        SELECT DISTINCT ON (p.producto_codigo) p.producto_codigo AS codigo, p.producto_nombre AS nombre
+          FROM preboletas.preboletas p
+         WHERE {visible}
+         ORDER BY p.producto_codigo, p.id DESC
+        """,
+        params,
+    ).fetchall()
+    return [dict(f) for f in filas]
 
 
 def _contar_propuestas_visibles(con: Conexion, usuario: Usuario, elementos: list[dict[str, Any]]) -> None:

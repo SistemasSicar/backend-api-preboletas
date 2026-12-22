@@ -12,6 +12,7 @@ los tres efectos secundarios que toda acción debe dejar (CLAUDE.md §6):
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
@@ -52,6 +53,15 @@ NOMBRE_ESTADO_PB = {
 def folio(preboleta_id: int) -> str:
     """Folio visible de una preboleta. No se guarda: se deriva del id."""
     return f"PB-{preboleta_id:04d}"
+
+
+_FOLIO = re.compile(r"^(?:pb)?[\s-]*0*(\d{1,9})$", re.IGNORECASE)
+
+
+def id_de_folio(texto: str) -> int | None:
+    """`PB-0123`, `pb 123`, `PB123` o `123` → 123. Otra cosa → None."""
+    m = _FOLIO.match(texto.strip())
+    return int(m.group(1)) if m and int(m.group(1)) > 0 else None
 
 
 def patron_contiene(texto: str) -> str:
