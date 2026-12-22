@@ -33,14 +33,20 @@ def _filtro_visibilidad(usuario: Usuario) -> tuple[str, tuple[Any, ...]]:
 
 
 def listar(con: Conexion, usuario: Usuario, proveedor: str | None = None) -> dict[str, list[dict[str, Any]]]:
-    """Pendientes (todas) y las últimas 50 resueltas. `proveedor` filtra las dos por nombre o cuenta de la boleta."""
+    """
+    Pendientes (todas) y las últimas 50 resueltas. `proveedor` filtra las dos por nombre o cuenta del proveedor de la
+    boleta, o por el folio de la boleta (completo o una parte).
+    """
     filtro, params = _filtro_visibilidad(usuario)
     texto = (proveedor or "").strip()
-    por_proveedor = ""
-    params_proveedor: tuple[Any, ...] = ()
+    por_texto = ""
+    params_texto: tuple[Any, ...] = ()
     if texto:
-        por_proveedor = " AND (b.proveedor_nombre ILIKE %s ESCAPE '\\' OR b.proveedor_cuenta ILIKE %s ESCAPE '\\')"
-        params_proveedor = (patron_contiene(texto),) * 2
+        por_texto = (
+            " AND (b.proveedor_nombre ILIKE %s ESCAPE '\\' OR b.proveedor_cuenta ILIKE %s ESCAPE '\\' "
+            "OR b.folio ILIKE %s ESCAPE '\\')"
+        )
+        params_texto = (patron_contiene(texto),) * 3
     pendientes = con.execute(
         f"""
         SELECT v.*, u.nombre AS unidad
@@ -48,10 +54,10 @@ def listar(con: Conexion, usuario: Usuario, proveedor: str | None = None) -> dic
           JOIN preboletas.incidencias i ON i.id = v.incidencia_id
           JOIN core.boletas b ON b.id = v.boleta_id
           JOIN core.unidades_negocio u ON u.id = v.unidad_negocio_id
-         WHERE {filtro}{por_proveedor}
+         WHERE {filtro}{por_texto}
          ORDER BY v.creado_at
         """,
-        (*params, *params_proveedor),
+        (*params, *params_texto),
     ).fetchall()
     resueltas = con.execute(
         f"""
@@ -64,11 +70,11 @@ def listar(con: Conexion, usuario: Usuario, proveedor: str | None = None) -> dic
           JOIN core.unidades_negocio u ON u.id = i.unidad_negocio_id
           LEFT JOIN core.colaboradores c ON c.id = i.resuelto_por_id
           LEFT JOIN preboletas.recepciones rc ON rc.id = i.conciliada_con_recepcion_id
-         WHERE i.tipo = ANY(%s) AND i.estado <> 'pendiente' AND {filtro}{por_proveedor}
+         WHERE i.tipo = ANY(%s) AND i.estado <> 'pendiente' AND {filtro}{por_texto}
          ORDER BY i.resuelto_at DESC NULLS LAST, i.id DESC
          LIMIT 50
         """,
-        (list(TIPOS_CONCILIACION), *params, *params_proveedor),
+        (list(TIPOS_CONCILIACION), *params, *params_texto),
     ).fetchall()
     lista_p = []
     for f in pendientes:

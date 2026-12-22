@@ -436,10 +436,17 @@ class Acciones(BaseModel):
     proponer_precio_carga: bool
     multiples_cargas: bool
     cerrar_a_mano: bool = Field(description="Su comprador o un Admin, abierta y con alguna boleta ligada.")
-    cancelar: bool = Field(description="Su comprador o un Admin, abierta y sin boletas ligadas.")
+    cancelar: bool = Field(description="Su comprador o un Admin, abierta y sin cargas vigentes.")
     cambiar_comprador: bool
     operar_bascula: bool
     editar: bool = Field(description="Su comprador o un Admin, y la preboleta pendiente (sin cargas ni camión).")
+
+
+class Impedimento(BaseModel):
+    """El mismo código y mensaje con que la acción respondería 409."""
+
+    codigo: str
+    mensaje: str
 
 
 class DetallePreboleta(BaseModel):
@@ -450,6 +457,12 @@ class DetallePreboleta(BaseModel):
     movimientos: list[Movimiento]
     bascula: EstadoBasculaPreboleta
     acciones: Acciones
+    impedimento_cancelar: Impedimento | None = Field(
+        default=None,
+        description="Por qué no se puede cancelar ahora: preboleta_en_bascula, preboleta_con_boletas, "
+        "conciliacion_pendiente o carga_sin_boleta. Solo para su comprador o un Admin y con la preboleta abierta; "
+        "si no, vacío.",
+    )
 
 
 class EdicionPreboleta(BaseModel):

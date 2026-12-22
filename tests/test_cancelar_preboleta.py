@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -160,6 +161,70 @@ def test_una_boleta_cancelada_en_d365_no_cuenta(esc: Escenario) -> None:
 def test_ya_cancelada(esc: Escenario) -> None:
     pb = _cancelada(esc)
     _error(esc.cancelar(pb["id"], esc.admin), 409, "preboleta_cancelada")
+
+
+# ----------------------------------------------------------------------
+# El detalle dice desde antes por qué no se puede
+# ----------------------------------------------------------------------
+def _en_bascula(esc: Escenario, preboleta_id: int) -> None:
+    esc.entrada(preboleta_id, 40)
+
+
+def _con_boleta(esc: Escenario, preboleta_id: int) -> None:
+    esc.carga_completa(preboleta_id, 40)
+
+
+def _por_conciliar(esc: Escenario, preboleta_id: int) -> None:
+    _carga_suelta(esc, preboleta_id, 40, descartar=False)
+
+
+def _suelta(esc: Escenario, preboleta_id: int) -> None:
+    _carga_suelta(esc, preboleta_id, 40)
+
+
+@pytest.mark.parametrize(
+    ("preparar", "codigo"),
+    [
+        (_en_bascula, "preboleta_en_bascula"),
+        (_con_boleta, "preboleta_con_boletas"),
+        (_por_conciliar, "conciliacion_pendiente"),
+        (_suelta, "carga_sin_boleta"),
+    ],
+)
+def test_el_detalle_trae_el_mismo_motivo_que_el_409(
+    esc: Escenario, preparar: Callable[[Escenario, int], None], codigo: str
+) -> None:
+    pb = esc.crear_preboleta(multiples_cargas=True)
+    preparar(esc, pb["id"])
+    for quien in (esc.comprador, esc.admin):
+        d = esc.detalle(pb["id"], quien)
+        mensaje = _error(esc.cancelar(pb["id"], quien), 409, codigo)
+        assert d["impedimento_cancelar"] == {"codigo": codigo, "mensaje": mensaje}
+        assert d["acciones"]["cancelar"] is False
+    # El basculista la ve, pero no podría cancelarla: no se le dice nada.
+    d = esc.detalle(pb["id"], esc.basculista)
+    assert d["impedimento_cancelar"] is None and d["acciones"]["cancelar"] is False
+
+
+def test_sin_impedimento_no_trae_motivo(esc: Escenario) -> None:
+    pb = esc.crear_preboleta(multiples_cargas=True)
+    d = esc.detalle(pb["id"], esc.comprador)
+    assert d["impedimento_cancelar"] is None and d["acciones"]["cancelar"] is True
+    # Con la carga cancelada vuelve a poderse.
+    rec = esc.entrada(pb["id"], 40)
+    assert esc.detalle(pb["id"], esc.comprador)["impedimento_cancelar"] is not None
+    assert _cancelar_carga(esc, rec, esc.basculista).status_code == 200
+    d = esc.detalle(pb["id"], esc.comprador)
+    assert d["impedimento_cancelar"] is None and d["acciones"]["cancelar"] is True
+
+
+def test_cerrada_no_trae_motivo(esc: Escenario) -> None:
+    terminada = esc.crear_preboleta()
+    esc.carga_completa(terminada["id"])  # su única carga completa: se cierra sola
+    for pb in (terminada, _cancelada(esc)):
+        for quien in (esc.comprador, esc.admin):
+            d = esc.detalle(pb["id"], quien)
+            assert d["impedimento_cancelar"] is None and d["acciones"]["cancelar"] is False
 
 
 # ----------------------------------------------------------------------

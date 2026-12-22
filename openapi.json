@@ -4283,10 +4283,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Nombre o cuenta del proveedor de la boleta (contiene).",
+              "description": "Nombre o cuenta del proveedor de la boleta, o folio de la boleta (contiene).",
               "title": "Proveedor"
             },
-            "description": "Nombre o cuenta del proveedor de la boleta (contiene)."
+            "description": "Nombre o cuenta del proveedor de la boleta, o folio de la boleta (contiene)."
           }
         ],
         "responses": {
@@ -7082,7 +7082,7 @@
           "cancelar": {
             "type": "boolean",
             "title": "Cancelar",
-            "description": "Su comprador o un Admin, abierta y sin boletas ligadas."
+            "description": "Su comprador o un Admin, abierta y sin cargas vigentes."
           },
           "cambiar_comprador": {
             "type": "boolean",
@@ -8814,6 +8814,17 @@
           },
           "acciones": {
             "$ref": "#/components/schemas/Acciones"
+          },
+          "impedimento_cancelar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Impedimento"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Por qué no se puede cancelar ahora: preboleta_en_bascula, preboleta_con_boletas, conciliacion_pendiente o carga_sin_boleta. Solo para su comprador o un Admin y con la preboleta abierta; si no, vacío."
           }
         },
         "type": "object",
@@ -9106,6 +9117,25 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "Impedimento": {
+        "properties": {
+          "codigo": {
+            "type": "string",
+            "title": "Codigo"
+          },
+          "mensaje": {
+            "type": "string",
+            "title": "Mensaje"
+          }
+        },
+        "type": "object",
+        "required": [
+          "codigo",
+          "mensaje"
+        ],
+        "title": "Impedimento",
+        "description": "El mismo código y mensaje con que la acción respondería 409."
       },
       "Implementacion": {
         "properties": {

@@ -276,6 +276,24 @@ def test_conciliaciones_por_proveedor(esc: Escenario) -> None:
     assert boletas(proveedor="mp25") == ([b1], [])
     assert boletas(proveedor="%") == ([], [])
 
+    # También por el folio de la boleta: completo, en minúsculas o solo una parte del número.
+    for boleta, folio in ((b1, "BMP-000041614"), (b2, "BMP-000041615"), (b3, "BMP-000051614")):
+        esc.e.con.execute("UPDATE core.boletas SET folio = %s WHERE id = %s", (folio, boleta))
+    assert boletas(proveedor="BMP-000041614") == ([b1], [])
+    assert boletas(proveedor=" bmp-000051614 ") == ([], [b3])
+    assert boletas(proveedor="1614") == ([b1], [b3])
+    assert boletas(proveedor="4161") == ([b1, b2], [])
+    assert boletas(proveedor="BMP_0000") == ([], [])  # "_" no es «cualquier letra»
+
+
+def test_conciliaciones_por_folio_respeta_la_unidad(esc: Escenario) -> None:
+    b = esc.e.boleta(YUC, "MP2520")
+    esc.e.procesar(b)
+    folio = esc.e.uno("SELECT folio FROM core.boletas WHERE id = %s", b)["folio"]
+    for quien, esperado in ((esc.basculista, [b]), (esc.basculista_tec, [])):
+        d = esc.e.cliente.get("/conciliaciones", params={"proveedor": folio}, headers=quien["h"]).json()
+        assert [p["boleta_id"] for p in d["pendientes"]] == esperado
+
 
 # ----------------------------------------------------------------------
 # Inicio: atrasadas sobre el total

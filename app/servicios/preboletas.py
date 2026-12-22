@@ -411,6 +411,9 @@ def detalle(con: Conexion, cfg: Configuracion, usuario: Usuario, preboleta_id: i
         # Las mismas reglas de recepciones.cancelar_entrada.
         suelta = r["boleta_id"] is None and not r["cancelada"] and not r["por_conciliar"] and abierta
         r["puede_cancelar"] = opera if r["en_bascula"] else (usuario.es_admin and suelta)
+    # Solo a quien podría cancelarla: a los demás no se les dice nada.
+    podria_cancelar = dueno and abierta
+    impedimento = impedimento_cancelar(con, preboleta_id) if podria_cancelar else None
     return {
         "preboleta": datos,
         "recepciones": [dict(r) for r in recepciones],
@@ -429,11 +432,12 @@ def detalle(con: Conexion, cfg: Configuracion, usuario: Usuario, preboleta_id: i
             "proponer_precio_carga": dueno and not cancelada,
             "multiples_cargas": dueno and abierta,
             "cerrar_a_mano": dueno and abierta and con_boletas,
-            "cancelar": dueno and abierta and not con_boletas,
+            "cancelar": podria_cancelar and impedimento is None,
             "cambiar_comprador": usuario.es_admin and not cancelada,
             "operar_bascula": opera and not cancelada,
             "editar": dueno and pb["estado"] == "pendiente",
         },
+        "impedimento_cancelar": {"codigo": impedimento.codigo, "mensaje": impedimento.mensaje} if impedimento else None,
     }
 
 
@@ -946,6 +950,38 @@ def editar(op: Operacion, usuario: Usuario, preboleta_id: int, d: DatosEdicion) 
 # ----------------------------------------------------------------------
 # Cancelar (sin ninguna carga vigente)
 # ----------------------------------------------------------------------
+def impedimento_cancelar(con: Conexion, preboleta_id: int) -> Conflicto | None:
+    """
+    Qué carga vigente impide cancelar una preboleta abierta (None = se puede). `cancelar` lanza este mismo error y
+    el detalle lo muestra desde antes, así el motivo que se ve y el rechazo nunca dicen cosas distintas.
+    """
+    cargas = con.execute(
+        """
+        SELECT count(*) AS vigentes, count(r.boleta_id) AS con_boleta, count(s.recepcion_id) AS en_bascula
+          FROM preboletas.recepciones r
+          LEFT JOIN preboletas.slots_bascula s ON s.recepcion_id = r.id
+         WHERE r.preboleta_id = %s AND r.cancelada_at IS NULL
+        """,
+        (preboleta_id,),
+    ).fetchone()
+    assert cargas is not None
+    if cargas["en_bascula"]:
+        return Conflicto(
+            "Hay un camión de esta preboleta en báscula. Cancela primero la entrada.", codigo="preboleta_en_bascula"
+        )
+    if cargas["con_boleta"]:
+        return Conflicto("Ya tiene boletas ligadas. Ciérrala a mano.", codigo="preboleta_con_boletas")
+    if not cargas["vigentes"]:
+        return None
+    if recepciones.por_conciliar(con, preboleta_id):
+        return Conflicto(
+            "Su carga está por conciliar. Resuelve primero la conciliación.", codigo="conciliacion_pendiente"
+        )
+    return Conflicto(
+        "Tiene una carga sin boleta. Pide a un Admin que la revise y la cancele.", codigo="carga_sin_boleta"
+    )
+
+
 def cancelar(op: Operacion, usuario: Usuario, preboleta_id: int, motivo: str) -> None:
     """
     La preboleta ya no se va a usar. Queda cerrada como 'cancelada', con su motivo: no se reabre ni se modifica
@@ -960,30 +996,9 @@ def cancelar(op: Operacion, usuario: Usuario, preboleta_id: int, motivo: str) ->
         raise Conflicto("La preboleta ya está cancelada.", codigo="preboleta_cancelada")
     if pb["cerrada_at"] is not None:
         raise Conflicto("La preboleta ya está cerrada: no se puede cancelar.", codigo="preboleta_cerrada")
-    cargas = con.execute(
-        """
-        SELECT count(*) AS vigentes, count(r.boleta_id) AS con_boleta, count(s.recepcion_id) AS en_bascula
-          FROM preboletas.recepciones r
-          LEFT JOIN preboletas.slots_bascula s ON s.recepcion_id = r.id
-         WHERE r.preboleta_id = %s AND r.cancelada_at IS NULL
-        """,
-        (pb["id"],),
-    ).fetchone()
-    assert cargas is not None
-    if cargas["en_bascula"]:
-        raise Conflicto(
-            "Hay un camión de esta preboleta en báscula. Cancela primero la entrada.", codigo="preboleta_en_bascula"
-        )
-    if cargas["con_boleta"]:
-        raise Conflicto("Ya tiene boletas ligadas. Ciérrala a mano.", codigo="preboleta_con_boletas")
-    if cargas["vigentes"]:
-        if recepciones.por_conciliar(con, pb["id"]):
-            raise Conflicto(
-                "Su carga está por conciliar. Resuelve primero la conciliación.", codigo="conciliacion_pendiente"
-            )
-        raise Conflicto(
-            "Tiene una carga sin boleta. Pide a un Admin que la revise y la cancele.", codigo="carga_sin_boleta"
-        )
+    impedimento = impedimento_cancelar(con, pb["id"])
+    if impedimento is not None:
+        raise impedimento
     motivo = motivo.strip()
     if not motivo:
         raise SolicitudInvalida("El motivo es obligatorio.")

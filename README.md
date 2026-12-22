@@ -206,6 +206,9 @@ tests/               pytest contra PostgreSQL temporal
   - Si no se puede, 409: `preboleta_en_bascula` (cancela primero la entrada), `preboleta_con_boletas` (ciérrala a mano),
     `conciliacion_pendiente`, `carga_sin_boleta` (la revisa y cancela un Admin), `preboleta_cerrada`,
     `preboleta_cancelada` o `propuesta_en_uso` (alguien está resolviendo su propuesta: reintentar).
+  - El detalle avisa desde antes: si una carga lo impide (los cuatro primeros códigos), `acciones.cancelar` es falso e
+    `impedimento_cancelar` trae el mismo código y mensaje del 409. Los dos salen de `preboletas.impedimento_cancelar`.
+    Solo va para quien podría cancelarla (su comprador o un Admin) y con la preboleta abierta; si no, `null`.
   - Cancela sus propuestas e incidencias de cantidad pendientes, deja el movimiento `preboleta_cancelada` y avisa al
     comprador y a los Admin, sin quien canceló.
   - Una cancelada **no se reabre ni se modifica**: toda acción responde 409 `preboleta_cancelada`
@@ -294,7 +297,7 @@ tests/               pytest contra PostgreSQL temporal
   conciliación) con `creado_por` (quien originó el movimiento, o «Sistema») y cómo va hoy su preboleta
   (`cajas_acumuladas_actual`, `estado_preboleta`).
 - **Conciliación:** `GET /conciliaciones?proveedor=` filtra pendientes y resueltas por nombre o cuenta del
-  proveedor de la boleta. Las sugerencias del detalle (`preboletas`, cada una con `motivo`) son: la que esperaba el
+  proveedor de la boleta, o por el folio de la boleta (`BMP-000041614` o una parte). Las sugerencias del detalle (`preboletas`, cada una con `motivo`) son: la que esperaba el
   motor (`esperada`), luego las no terminadas del proveedor de la boleta en su unidad, hasta 10 (`abierta`); si no
   tiene abiertas, sus 2 más recientes (`reciente`). Las demás se buscan (`busqueda`).
 - **Marcar avisos leídos** (`POST /notificaciones/leidas`): `ids` (esos), `hasta_id` (todos los míos sin leer con id

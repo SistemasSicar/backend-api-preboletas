@@ -125,7 +125,9 @@ def conciliaciones(
     usuario: UsuarioActual,
     servicios: ServiciosDep,
     proveedor: str | None = Query(
-        default=None, max_length=100, description="Nombre o cuenta del proveedor de la boleta (contiene)."
+        default=None,
+        max_length=100,
+        description="Nombre o cuenta del proveedor de la boleta, o folio de la boleta (contiene).",
     ),
 ) -> ListaConciliaciones:
     """
