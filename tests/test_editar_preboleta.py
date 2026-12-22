@@ -8,7 +8,7 @@ from typing import Any
 
 import psycopg
 
-from tests.conftest import LIMON, YUC, BaseDePrueba, Escenario
+from tests.conftest import LIMON, PERSA, YUC, BaseDePrueba, Escenario
 
 
 def _hoy(esc: Escenario) -> date:
@@ -86,10 +86,7 @@ def test_carga_activa_409(esc: Escenario) -> None:
 
 def test_cerrada_409(esc: Escenario) -> None:
     pb = esc.crear_preboleta()
-    r = esc.e.cliente.post(
-        f"/preboletas/{pb['id']}/cierre-manual", json={"observacion": "No vino"}, headers=esc.comprador["h"]
-    )
-    assert r.status_code == 200, r.text
+    esc.carga_completa(pb["id"])  # su única carga completa: se cierra sola
     assert not esc.detalle(pb["id"], esc.comprador)["acciones"]["editar"]
     r = _editar(esc, pb["id"], cantidad=120)
     assert r.status_code == 409 and r.json()["codigo"] == "preboleta_cerrada"
@@ -276,6 +273,159 @@ def test_fecha_pasada_al_editar(esc: Escenario) -> None:
     # Con la fecha pasada que puso el Admin, el comprador puede cambiar lo demás sin tocarla.
     r = _editar(esc, pb["id"], cantidad=110, fecha_llegada=ayer)
     assert r.status_code == 200, r.text
+
+
+# ----------------------------------------------------------------------
+# Fruta (lote 5a)
+# ----------------------------------------------------------------------
+def _preparar_persa(esc: Escenario, pct: str | None = "8") -> None:
+    """La caja del escenario sirve también para la persa y Yucatán tiene su tolerancia."""
+    esc.e.con.execute(
+        "INSERT INTO preboletas.tipos_caja_productos (tipo_caja_id, producto_codigo, producto_nombre) "
+        "VALUES (%s, %s, 'LIMON PERSA')",
+        (esc.caja_id, PERSA),
+    )
+    if pct is not None:
+        esc.e.tolerancia(YUC, PERSA, pct, esc.admin["id"])
+
+
+def _tipo(esc: Escenario, clave: str) -> int:
+    return int(esc.e.uno("SELECT id FROM preboletas.tipos_pago WHERE clave = %s", clave)["id"])
+
+
+def test_cambio_de_fruta_toma_su_tolerancia_y_el_precio_del_dia(esc: Escenario) -> None:
+    _preparar_persa(esc)
+    esc.e.precio_dia(YUC, LIMON, "15", "rendimiento", esc.admin["id"])
+    esc.e.precio_dia(YUC, PERSA, "14", "corrida", esc.admin["id"])
+    pb = esc.crear_preboleta()  # 100 cajas (90–110)
+    r = _editar(esc, pb["id"], producto_codigo=PERSA)
+    assert r.status_code == 200, r.text
+
+    d = esc.detalle(pb["id"])["preboleta"]
+    assert (d["producto_codigo"], d["producto_nombre"], d["tolerancia_pct"]) == (PERSA, "LIMON PERSA", 8)
+    assert (d["cajas_negociadas"], d["cajas_minimas"], d["cajas_maximas"]) == (100, 92, 108)
+    assert (d["tipo_caja_id"], d["kg_por_caja"]) == (esc.caja_id, 18)
+    assert (d["precio_kg_efectivo"], d["tipo_pago_id_efectivo"]) == (14, _tipo(esc, "corrida"))
+    assert esc.e.uno("SELECT producto_id FROM preboletas.preboletas WHERE id = %s", pb["id"])["producto_id"] is None
+
+    [mov] = _movs(esc, pb["id"], "fruta_preboleta")
+    assert mov["colaborador_id"] == esc.comprador["id"]
+    assert mov["descripcion"] == (
+        f"{pb['folio']}: fruta LIMON MEXICANO → LIMON PERSA; tolerancia 10% → 8%; cajas 100 (90–110) → 100 (92–108)"
+    )
+    antes, despues = mov["datos"]["antes"], mov["datos"]["despues"]
+    assert (antes["producto_codigo"], antes["tolerancia_pct"], antes["cajas_minimas"]) == (LIMON, 10, 90)
+    assert (despues["producto_codigo"], despues["tolerancia_pct"], despues["cajas_minimas"]) == (PERSA, 8, 92)
+    precio = _movs(esc, pb["id"], "precio_preboleta")[-1]
+    assert precio["descripcion"].endswith("→ Precio a Corrida $14.00/kg por el cambio de fruta")
+    for tipo in ("cantidad_preboleta", "caja_preboleta", "fecha_preboleta"):
+        assert _movs(esc, pb["id"], tipo) == []
+
+
+def test_cambio_de_fruta_quita_el_precio_autorizado(esc: Escenario) -> None:
+    _preparar_persa(esc, "10")
+    esc.e.precio_dia(YUC, LIMON, "15", "rendimiento", esc.admin["id"])
+    pb = esc.crear_preboleta(precio_kg="16", tipo_pago_id=_tipo(esc, "pactado"))
+    r = esc.e.cliente.post(f"/propuestas/{pb['propuesta_id']}/autorizar", json={}, headers=esc.admin["h"])
+    assert r.status_code == 200, r.text
+    assert esc.detalle(pb["id"])["preboleta"]["precio_personalizado"]
+
+    assert _editar(esc, pb["id"], producto_codigo=PERSA).status_code == 200
+    d = esc.detalle(pb["id"])["preboleta"]
+    assert not d["precio_personalizado"] and not d["tipo_pago_personalizado"]
+    assert (d["precio_kg_efectivo"], d["tipo_pago_id_efectivo"]) == (None, None)  # la persa aún sin precio del día
+    [mov] = _movs(esc, pb["id"], "fruta_preboleta")
+    assert mov["descripcion"].endswith(
+        "LIMON PERSA; se quitan el precio autorizado $16.00/kg y el tipo de pago autorizado (Precio Pactado) "
+        "y sigue el del día"
+    )
+    assert mov["datos"]["antes"]["precio_pactado_kg"] == 16 and mov["datos"]["despues"]["precio_pactado_kg"] is None
+    precio = _movs(esc, pb["id"], "precio_preboleta")[-1]
+    assert "por el cambio de fruta (tomará el precio del día" in precio["descripcion"]
+    # La autorizada se queda como estaba: es historial.
+    estado = esc.e.uno("SELECT estado FROM preboletas.propuestas_precio WHERE id = %s", pb["propuesta_id"])["estado"]
+    assert estado == "autorizada"
+
+
+def test_cambio_de_fruta_cancela_la_propuesta_pendiente(esc: Escenario, bd_prueba: BaseDePrueba) -> None:
+    _preparar_persa(esc)
+    esc.e.precio_dia(YUC, LIMON, "15", "rendimiento", esc.admin["id"])
+    pb = esc.crear_preboleta(precio_kg="16")
+    with psycopg.connect(bd_prueba.url) as otra:  # alguien la está resolviendo
+        otra.execute("SELECT 1 FROM preboletas.propuestas_precio WHERE id = %s FOR UPDATE", (pb["propuesta_id"],))
+        r = _editar(esc, pb["id"], producto_codigo=PERSA)
+        assert r.status_code == 409 and r.json()["codigo"] == "propuesta_en_uso"
+        otra.rollback()
+    assert esc.detalle(pb["id"])["preboleta"]["producto_codigo"] == LIMON
+
+    assert _editar(esc, pb["id"], producto_codigo=PERSA).status_code == 200
+    estado = esc.e.uno("SELECT estado FROM preboletas.propuestas_precio WHERE id = %s", pb["propuesta_id"])["estado"]
+    assert estado == "cancelada"
+    [mov] = _movs(esc, pb["id"], "propuesta_cancelada")
+    assert "cambió la fruta a LIMON PERSA" in mov["descripcion"]
+
+
+def test_la_caja_debe_servir_para_la_nueva_fruta(esc: Escenario) -> None:
+    esc.e.tolerancia(YUC, PERSA, "8", esc.admin["id"])
+    pb = esc.crear_preboleta(tipo_negociacion="kilos", cantidad="1800")
+    r = _editar(esc, pb["id"], producto_codigo=PERSA)  # la caja actual solo es de mexicano
+    assert r.status_code == 400 and r.json()["codigo"] == "caja_no_permitida"
+    de_persa = esc.e.caja("Caja persa", "20", frutas=(PERSA,))
+    r = _editar(esc, pb["id"], producto_codigo=PERSA, tipo_caja_id=de_persa)
+    assert r.status_code == 200, r.text
+    d = esc.detalle(pb["id"])["preboleta"]
+    assert (d["tipo_caja_id"], d["kg_por_caja"], d["cajas_negociadas"]) == (de_persa, 20, 90)
+    assert (d["cajas_minimas"], d["cajas_maximas"]) == (83, 97)  # 8% de 90
+    assert len(_movs(esc, pb["id"], "fruta_preboleta")) == len(_movs(esc, pb["id"], "caja_preboleta")) == 1
+
+
+def test_fruta_sin_tolerancia_o_inexistente(esc: Escenario) -> None:
+    _preparar_persa(esc, None)
+    pb = esc.crear_preboleta()
+    r = _editar(esc, pb["id"], producto_codigo=PERSA)
+    assert r.status_code == 400 and r.json()["codigo"] == "sin_tolerancia"
+    r = _editar(esc, pb["id"], producto_codigo="99")
+    assert r.status_code == 400 and r.json()["codigo"] == "fruta_inexistente"
+    assert esc.detalle(pb["id"])["preboleta"]["producto_codigo"] == LIMON
+
+
+def test_fruta_y_fecha_en_un_solo_movimiento_de_precio(esc: Escenario) -> None:
+    _preparar_persa(esc)
+    manana = _hoy(esc) + timedelta(days=1)
+    esc.e.precio_dia(YUC, LIMON, "15", "rendimiento", esc.admin["id"])
+    esc.e.precio_dia(YUC, PERSA, "13", "rendimiento", esc.admin["id"], fecha=manana)
+    pb = esc.crear_preboleta()
+    previos = len(_movs(esc, pb["id"], "precio_preboleta"))
+    assert _editar(esc, pb["id"], producto_codigo=PERSA, fecha_llegada=manana.isoformat()).status_code == 200
+    precios = _movs(esc, pb["id"], "precio_preboleta")
+    assert len(precios) == previos + 1 and precios[-1]["descripcion"].endswith("por el cambio de fruta y de fecha")
+    assert esc.detalle(pb["id"])["preboleta"]["precio_kg_efectivo"] == 13
+
+
+def test_dataverse_caido_solo_afecta_al_cambio_de_fruta(esc: Escenario) -> None:
+    _preparar_persa(esc)
+    pb = esc.crear_preboleta()
+    esc.e.dataverse.caido = True
+    r = _editar(esc, pb["id"], producto_codigo=PERSA, cantidad=120)
+    assert r.status_code == 503 and r.json()["codigo"] == "dataverse_no_disponible"
+    assert esc.detalle(pb["id"])["preboleta"]["cajas_negociadas"] == 100
+    # Sin cambiar la fruta (o mandando la misma) no se consulta Dataverse.
+    assert _editar(esc, pb["id"], producto_codigo=LIMON, cantidad=120).status_code == 200
+    assert _editar(esc, pb["id"], producto_codigo=LIMON).status_code == 200
+    assert esc.detalle(pb["id"])["preboleta"]["cajas_negociadas"] == 120
+    assert _movs(esc, pb["id"], "fruta_preboleta") == []
+
+
+def test_quien_y_cuando_cambia_la_fruta(esc: Escenario) -> None:
+    _preparar_persa(esc)
+    pb = esc.crear_preboleta()
+    assert _editar(esc, pb["id"], esc.comprador2, producto_codigo=PERSA).status_code == 404
+    r = _editar(esc, pb["id"], esc.basculista, producto_codigo=PERSA)
+    assert r.status_code == 403 and r.json()["codigo"] == "sin_permiso"
+    assert _editar(esc, pb["id"], esc.admin, producto_codigo=PERSA).status_code == 200
+    _ligar_carga(esc, pb["id"])
+    r = _editar(esc, pb["id"], producto_codigo=LIMON)
+    assert r.status_code == 409 and r.json()["codigo"] == "preboleta_con_cargas"
 
 
 # ----------------------------------------------------------------------

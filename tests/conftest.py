@@ -570,6 +570,29 @@ class Escenario:
         assert r.status_code == 201, r.text
         return int(r.json()["id"])
 
+    def carga_completa(self, preboleta_id: int, cajas: int = 100) -> int:
+        """Entra una carga, se liga en la 1ra pesada y se completa con la 2da. Devuelve la boleta."""
+        self.entrada(preboleta_id, cajas)
+        b = self.e.boleta(YUC, "MP2520")
+        self.e.procesar(b)
+        self.e.actualizar_boleta(b, tara="8300")
+        self.e.procesar(b)
+        return b
+
+    def cerrar_a_mano(
+        self, preboleta_id: int, quien: dict[str, Any] | None = None, observacion: str = "Ya no entregará"
+    ) -> Any:
+        return self.e.cliente.post(
+            f"/preboletas/{preboleta_id}/cierre-manual",
+            json={"observacion": observacion},
+            headers=(quien or self.comprador)["h"],
+        )
+
+    def cancelar(self, preboleta_id: int, quien: dict[str, Any] | None = None, motivo: str = "No vino") -> Any:
+        return self.e.cliente.post(
+            f"/preboletas/{preboleta_id}/cancelar", json={"motivo": motivo}, headers=(quien or self.comprador)["h"]
+        )
+
     def detalle(self, preboleta_id: int, quien: dict[str, Any] | None = None) -> dict[str, Any]:
         r = self.e.cliente.get(f"/preboletas/{preboleta_id}", headers=(quien or self.admin)["h"])
         assert r.status_code == 200, r.text

@@ -58,6 +58,11 @@ def filtros_lista(
         description="true = solo las atrasadas (fecha de llegada pasada y sin cerrar; "
         "la misma regla del campo `atrasada`). Cuenta como filtro.",
     ),
+    con_incidencia: bool = Query(
+        default=False,
+        description="true = solo las terminadas con la marca `con_incidencia` (sobre-entrega, faltante o cierre a "
+        "mano). Cuenta como filtro.",
+    ),
     folio: str | None = Query(
         default=None, max_length=20, description="`PB-0012`, `pb 12` o `12` (exacto). Si no es un folio: 400."
     ),
@@ -78,6 +83,7 @@ def filtros_lista(
         hasta=hasta,
         estados=tuple(estados),
         atrasadas=atrasadas,
+        con_incidencia=con_incidencia,
         folio=(folio or "").strip() or None,
         proveedor=(proveedor or "").strip() or None,
         producto_codigo=(producto_codigo or "").strip() or None,
@@ -207,7 +213,8 @@ def detalle(preboleta_id: int, usuario: UsuarioActual, servicios: ServiciosDep) 
     responses={
         400: {
             "model": RespuestaError,
-            "description": "validacion, caja_no_permitida o fecha_pasada (solo un Admin usa fechas pasadas).",
+            "description": "validacion, caja_no_permitida, fecha_pasada (solo un Admin usa fechas pasadas), "
+            "fruta_inexistente o sin_tolerancia (la nueva fruta no tiene en la unidad).",
         },
         403: {
             "model": RespuestaError,
@@ -215,24 +222,38 @@ def detalle(preboleta_id: int, usuario: UsuarioActual, servicios: ServiciosDep) 
         },
         409: {
             "model": RespuestaError,
-            "description": "No está pendiente: preboleta_con_cargas, preboleta_en_bascula o preboleta_cerrada.",
+            "description": "No está pendiente: preboleta_con_cargas, preboleta_en_bascula, preboleta_cerrada o "
+            "preboleta_cancelada. Al cambiar la fruta: propuesta_en_uso (alguien la está resolviendo; reintentar).",
         },
     },
 )
 def editar(preboleta_id: int, datos: EdicionPreboleta, usuario: UsuarioActual, servicios: ServiciosDep) -> Ok:
     """
-    Cambia cantidad y tipo de negociación (kilos o cajas), caja y fecha de llegada; todo opcional.
+    Cambia cantidad y tipo de negociación (kilos o cajas), caja, fecha de llegada y fruta; todo opcional.
     Solo con la preboleta **pendiente**: sin cargas activas (las canceladas no cuentan) y sin camión en báscula.
     Mínimo y máximo se recalculan con la tolerancia de la propia preboleta. Si la preboleta sigue el precio
     del día, al cambiar la fecha toma el del nuevo día (o queda sin precio); con precio propio lo conserva.
     Deja un movimiento por cada campo que cambió, con el valor anterior y el nuevo.
+
+    **Otra fruta:** se valida en Dataverse (si no responde: 503 y nada cambia; editar lo demás no lo consulta).
+    La caja, cambie o no, debe estar permitida para ella; toma la tolerancia vigente de esa fruta; se quitan el
+    precio y el tipo de pago propios (sigue el del día) y se cancela la propuesta de precio pendiente.
     """
+    fruta = None
+    if datos.producto_codigo is not None:
+        with servicios.bd.transaccion() as con:
+            otra = preboletas.cambia_fruta(con, usuario, preboleta_id, datos.producto_codigo)
+        if otra:
+            fruta = fruta_valida(servicios, datos.producto_codigo)
     edicion = preboletas.DatosEdicion(
         tipo_negociacion=datos.tipo_negociacion,
         cantidad=datos.cantidad,
         tipo_caja_id=datos.tipo_caja_id,
         fecha_llegada=datos.fecha_llegada,
+        fruta=fruta,
     )
+    if edicion.vacia and datos.producto_codigo is not None:
+        return Ok()  # Solo mandó la fruta que ya tiene: nada que cambiar.
     en_transaccion(servicios, usuario, lambda op: preboletas.editar(op, usuario, preboleta_id, edicion))
     return Ok()
 
@@ -246,10 +267,34 @@ def multiples(preboleta_id: int, datos: CambioMultiples, usuario: UsuarioActual,
     return Ok()
 
 
+@router.post(
+    "/preboletas/{preboleta_id}/cancelar",
+    response_model=Ok,
+    summary="Cancelar una preboleta sin cargas (su comprador o un Admin)",
+    responses={
+        403: {"model": RespuestaError, "description": "sin_permiso: no es su comprador ni Admin."},
+        409: {
+            "model": RespuestaError,
+            "description": "preboleta_cancelada, preboleta_cerrada, preboleta_en_bascula (cancela primero la entrada), "
+            "preboleta_con_boletas (ciérrala a mano), conciliacion_pendiente, carga_sin_boleta (la revisa y cancela "
+            "un Admin) o propuesta_en_uso (alguien está resolviendo su propuesta; reintentar).",
+        },
+    },
+)
+def cancelar(preboleta_id: int, datos: Motivo, usuario: UsuarioActual, servicios: ServiciosDep) -> Ok:
+    """
+    Con motivo obligatorio y sin ninguna carga vigente (las canceladas no cuentan). No se deshace: una cancelada no
+    se reabre ni se modifica, y su QR ya no entra a báscula. Cancela sus propuestas de precio pendientes.
+    """
+    en_transaccion(servicios, usuario, lambda op: preboletas.cancelar(op, usuario, preboleta_id, datos.motivo))
+    return Ok()
+
+
 @router.post("/preboletas/{preboleta_id}/cierre-manual", response_model=Ok, responses=_409)
 def cierre_manual(preboleta_id: int, datos: CierreManual, usuario: UsuarioActual, servicios: ServiciosDep) -> Ok:
     """
-    Cerrar a mano con observación obligatoria. Queda incidencia 'cierre_manual' y, abajo del mínimo, un faltante
+    Cerrar a mano con observación obligatoria. Solo con alguna boleta ligada (si no, 409 `cierre_sin_boletas`: se
+    cancela). Queda incidencia 'cierre_manual' y, abajo del mínimo, un faltante
     ya autorizado por quien cerró ("Autorizado al cerrar a mano: <observación>"), sin aviso de faltante.
     """
 
@@ -317,7 +362,8 @@ def basculas(usuario: UsuarioActual, servicios: ServiciosDep) -> list[Bascula]:
 def entrada(preboleta_id: int, datos: NuevaEntrada, usuario: UsuarioActual, servicios: ServiciosDep) -> Creado:
     """
     Basculista de la unidad o Admin. Ocupa la báscula hasta la 1ra pesada en D365 (409
-    `bascula_ocupada` si ya hay un camión). Si la preboleta estaba cerrada, se reabre.
+    `bascula_ocupada` si ya hay un camión). Si la preboleta estaba terminada, se reabre; una cancelada, no
+    (409 `preboleta_cancelada`).
     """
 
     def accion(op: Operacion) -> int:
@@ -329,7 +375,11 @@ def entrada(preboleta_id: int, datos: NuevaEntrada, usuario: UsuarioActual, serv
 
 @router.post("/recepciones/{recepcion_id}/cancelar", response_model=Ok, responses=_409, summary="Cancelar la entrada")
 def cancelar_entrada(recepcion_id: int, datos: Motivo, usuario: UsuarioActual, servicios: ServiciosDep) -> Ok:
-    """Solo antes de la 1ra pesada (camión aún en báscula). Libera la báscula."""
+    """
+    Antes de la 1ra pesada (camión aún en báscula): el basculista de la unidad o un Admin. Libera la báscula.
+    Fuera de báscula, **solo un Admin** y solo una carga suelta: sin boleta, sin conciliación pendiente y con la
+    preboleta abierta. El campo `puede_cancelar` de cada carga dice si aplica.
+    """
     en_transaccion(servicios, usuario, lambda op: recepciones.cancelar_entrada(op, usuario, recepcion_id, datos.motivo))
     return Ok()
 

@@ -16,6 +16,7 @@ from app.servicios.comun import (
     TIPOS_CONCILIACION,
     Operacion,
     cargar_preboleta,
+    exigir_no_cancelada,
     folio,
     patron_contiene,
 )
@@ -214,7 +215,8 @@ def _candidatas(
 ) -> list[dict[str, Any]]:
     """
     Preboletas de la unidad de la boleta que cumplen `condicion`. Orden: la sugerida (si se pide), mismo
-    proveedor de la boleta, abiertas antes que cerradas y las más recientes primero.
+    proveedor de la boleta, abiertas antes que cerradas y las más recientes primero. Una cancelada nunca es
+    candidata: no se reabre.
     """
     filas = con.execute(
         f"""
@@ -222,7 +224,7 @@ def _candidatas(
                cajas_acumuladas, cajas_negociadas, cajas_minimas, cajas_maximas, cerrada_at IS NOT NULL AS cerrada,
                proveedor_cuenta IS NOT DISTINCT FROM %(proveedor)s AS mismo_proveedor
           FROM preboletas.v_preboletas
-         WHERE unidad_negocio_id = %(unidad)s AND {condicion}
+         WHERE unidad_negocio_id = %(unidad)s AND estado <> 'cancelada' AND {condicion}
          ORDER BY id IS NOT DISTINCT FROM %(primero)s DESC, mismo_proveedor DESC, (cerrada_at IS NULL) DESC,
                   fecha_llegada DESC, id DESC
          LIMIT %(limite)s
@@ -294,6 +296,7 @@ def vincular(
     pb = cargar_preboleta(op.con, preboleta_id)
     if pb["unidad_negocio_id"] != b["unidad_negocio_id"]:
         raise SolicitudInvalida("La preboleta debe ser de la unidad de la boleta.", codigo="unidad_distinta")
+    exigir_no_cancelada(pb)
 
     if recepcion_id is not None:
         slot = bloquear_slot(op.con, pb["unidad_negocio_id"])

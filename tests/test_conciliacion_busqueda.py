@@ -38,13 +38,6 @@ def _sugerencias(esc: Escenario, inc_id: int) -> list[dict[str, Any]]:
     return lista
 
 
-def _cerrar(esc: Escenario, preboleta_id: int) -> None:
-    r = esc.e.cliente.post(
-        f"/preboletas/{preboleta_id}/cierre-manual", json={"observacion": "Prueba"}, headers=esc.comprador["h"]
-    )
-    assert r.status_code == 200, r.text
-
-
 def test_detalle_sugiere_las_abiertas_del_proveedor_hasta_10(esc: Escenario) -> None:
     mismas = [esc.crear_preboleta() for _ in range(12)]  # MP2520, el de la boleta
     otra = esc.crear_preboleta(proveedor_cuenta="MP3000")
@@ -58,7 +51,7 @@ def test_detalle_sugiere_las_abiertas_del_proveedor_hasta_10(esc: Escenario) -> 
 
 def test_detalle_no_sugiere_terminadas_si_hay_abiertas(esc: Escenario) -> None:
     terminada = esc.crear_preboleta()
-    _cerrar(esc, terminada["id"])
+    esc.carga_completa(terminada["id"])  # su única carga completa: se cierra sola
     abierta = esc.crear_preboleta()
     inc = _sin_preboleta(esc)
     assert [(p["id"], p["motivo"]) for p in _sugerencias(esc, inc["id"])] == [(abierta["id"], "abierta")]
@@ -67,12 +60,16 @@ def test_detalle_no_sugiere_terminadas_si_hay_abiertas(esc: Escenario) -> None:
 def test_detalle_sin_abiertas_sugiere_las_2_mas_recientes(esc: Escenario) -> None:
     viejas = [esc.crear_preboleta() for _ in range(3)]
     for p in viejas:
-        _cerrar(esc, p["id"])
+        esc.carga_completa(p["id"])
+    # Más reciente que las tres, pero cancelada: no se reabre, así que nunca es candidata.
+    cancelada = esc.crear_preboleta()
+    assert esc.cancelar(cancelada["id"]).status_code == 200
     esc.crear_preboleta(proveedor_cuenta="MP3000")  # abierta, pero de otro proveedor
     inc = _sin_preboleta(esc)
     sug = _sugerencias(esc, inc["id"])
     assert [p["id"] for p in sug] == [viejas[2]["id"], viejas[1]["id"]]
     assert all(p["motivo"] == "reciente" and p["cerrada"] for p in sug)
+    assert _ids(_buscar(esc, inc["id"], cancelada["folio"])) == []  # tampoco buscándola por folio
 
 
 def test_detalle_sin_preboletas_del_proveedor_no_sugiere_nada(esc: Escenario) -> None:

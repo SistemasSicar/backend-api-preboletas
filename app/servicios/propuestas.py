@@ -14,6 +14,8 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+import psycopg
+
 from app.bd import Conexion
 from app.errores import AccesoDenegado, Conflicto, NoEncontrado, SolicitudInvalida
 from app.servicios import cantidad
@@ -23,6 +25,7 @@ from app.servicios.comun import (
     autorizadores,
     cargar_preboleta,
     dinero,
+    exigir_no_cancelada,
     folio,
     nombre_tipo_pago,
     precio_dia,
@@ -61,6 +64,48 @@ def _efectivo(con: Conexion, pb_id: int, rec_id: int | None) -> tuple[Decimal | 
     return fila["p"], fila["t"]
 
 
+def cancelar_pendientes(op: Operacion, pb: dict[str, Any], motivo: str) -> int:
+    """
+    Cancela las propuestas pendientes de la preboleta (ya bloqueada) y devuelve cuántas eran.
+
+    Quien resuelve una propuesta la toma ANTES que la preboleta: esperar aquí sería un bloqueo mutuo. Por eso
+    se toman sin esperar (NOWAIT) y, si alguien las está resolviendo en ese instante, se pide reintentar.
+    """
+    try:
+        filas = op.con.execute(
+            "SELECT id, recepcion_id, propuesto_por_id FROM preboletas.propuestas_precio "
+            "WHERE preboleta_id = %s AND estado = 'pendiente' ORDER BY id FOR UPDATE NOWAIT",
+            (pb["id"],),
+        ).fetchall()
+    except psycopg.errors.LockNotAvailable as exc:
+        raise Conflicto(
+            "Alguien está resolviendo su propuesta de precio. Intenta de nuevo.", codigo="propuesta_en_uso"
+        ) from exc
+    for pr in filas:
+        op.con.execute(
+            "UPDATE preboletas.propuestas_precio SET estado = 'cancelada', resuelto_at = now() WHERE id = %s",
+            (pr["id"],),
+        )
+        op.mov(
+            "propuesta_cancelada",
+            pb["unidad_negocio_id"],
+            f"Propuesta #{pr['id']} de {folio(pb['id'])} cancelada: {motivo}",
+            preboleta_id=pb["id"],
+            recepcion_id=pr["recepcion_id"],
+            propuesta_id=pr["id"],
+        )
+        op.evento(
+            "propuesta.resuelta",
+            propuesta_id=pr["id"],
+            estado="cancelada",
+            preboleta_id=pb["id"],
+            unidad_negocio_id=pb["unidad_negocio_id"],
+            comprador_id=pb["comprador_id"],
+            propuesto_por_id=pr["propuesto_por_id"],
+        )
+    return len(filas)
+
+
 def proponer(
     op: Operacion,
     usuario: Usuario,
@@ -75,6 +120,7 @@ def proponer(
     pb = cargar_preboleta(op.con, preboleta_id, bloquear=True)
     if not usuario.es_dueno(pb["comprador_id"]):
         raise AccesoDenegado("Propone el comprador de la preboleta o un Admin.")
+    exigir_no_cancelada(pb)
     rec: dict[str, Any] | None = None
     if recepcion_id is not None:
         fila = op.con.execute(

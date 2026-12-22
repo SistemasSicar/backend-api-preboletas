@@ -153,6 +153,23 @@ def test_comprador_y_basculista_ve_totales_solo_en_las_suyas(esc: Escenario) -> 
     assert _TOTALES.isdisjoint(hoja.de(ajena["folio"]))
 
 
+def test_estado_marca_y_filtro_con_incidencia(esc: Escenario) -> None:
+    corta, limpia, cancelada = (esc.crear_preboleta() for _ in range(3))
+    esc.carga_completa(corta["id"], 50)
+    esc.carga_completa(limpia["id"], 100)
+    assert esc.cancelar(cancelada["id"]).status_code == 200
+    hoja = _exportar(esc, esc.admin)
+    assert hoja.titulos[1:3] == ["Estado", "Incidencia"]
+    vistas = {p["folio"]: (hoja.de(p["folio"])["Estado"].valor, hoja.de(p["folio"])["Incidencia"].valor)
+              for p in (corta, limpia, cancelada)}  # fmt: skip
+    assert vistas == {
+        corta["folio"]: ("Terminado", "Sí"),
+        limpia["folio"]: ("Terminado", "No"),
+        cancelada["folio"]: ("Cancelada", "No"),
+    }
+    assert _exportar(esc, esc.admin, con_incidencia="true").folios == [corta["folio"]]
+
+
 def test_propuestas_pendientes_solo_las_visibles(esc: Escenario) -> None:
     esc.e.precio_dia(YUC, LIMON, "18", "rendimiento", esc.admin["id"])
     pb = esc.crear_preboleta(precio_kg="20", motivo="Fruta grande")

@@ -254,10 +254,9 @@ def test_filtro_solo_atrasadas(esc: Escenario) -> None:
     vieja = _atrasada(esc)
     otra = esc.crear_preboleta(esc.admin, comprador_id=esc.comprador["id"], fecha_llegada="2020-06-01")
     cerrada = _atrasada(esc)
-    r = esc.e.cliente.post(
-        f"/preboletas/{cerrada['id']}/cierre-manual", json={"observacion": "No vino"}, headers=esc.comprador["h"]
-    )
-    assert r.status_code == 200, r.text
+    esc.carga_completa(cerrada["id"])  # única carga completa: se cierra sola
+    cancelada = _atrasada(esc)
+    assert esc.cancelar(cancelada["id"]).status_code == 200
     esc.crear_preboleta()  # hoy: no es atrasada
     esc.crear_preboleta(fecha_llegada="2099-01-01")  # futura: tampoco
 
@@ -268,7 +267,7 @@ def test_filtro_solo_atrasadas(esc: Escenario) -> None:
         return resultado
 
     solo = lista(atrasadas="true")
-    assert [p["id"] for p in solo["elementos"]] == [otra["id"], vieja["id"]]  # la cerrada no cuenta
+    assert [p["id"] for p in solo["elementos"]] == [otra["id"], vieja["id"]]  # ni la cerrada ni la cancelada
     assert all(p["atrasada"] for p in solo["elementos"])
     assert solo["total"] == 2 and not solo["sin_filtros"]
     # El límite se aplica después del filtro: total sigue siendo 2.
