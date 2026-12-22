@@ -226,7 +226,7 @@ def test_cierre_manual(esc: Escenario) -> None:
     r = esc.e.cliente.post(ruta, json={"observacion": "Ya no entregará"}, headers=esc.comprador["h"])
     assert r.status_code == 200, r.text
     d = esc.detalle(pb["id"])
-    assert d["preboleta"]["estado"] == "terminado_con_incidencias"
+    assert (d["preboleta"]["estado"], d["preboleta"]["con_incidencia"]) == ("terminado", True)
     assert {(i["tipo"], i["estado"]) for i in d["incidencias"]} == {
         ("cierre_manual", "registrada"),
         ("faltante", "autorizada"),  # quien cierra a mano abajo del mínimo acepta el faltante
@@ -234,5 +234,5 @@ def test_cierre_manual(esc: Escenario) -> None:
     # Una carga nueva la reabre y cancela el cierre a mano y el faltante.
     esc.entrada(pb["id"], 60)
     d = esc.detalle(pb["id"])
-    assert d["preboleta"]["estado"] == "en_bascula"
+    assert (d["preboleta"]["estado"], d["preboleta"]["con_incidencia"]) == ("en_bascula", False)
     assert {i["estado"] for i in d["incidencias"]} == {"cancelada"}

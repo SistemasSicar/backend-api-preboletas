@@ -15,7 +15,14 @@ import psycopg
 from app.bd import Conexion
 from app.errores import AccesoDenegado, Conflicto, NoEncontrado, SolicitudInvalida
 from app.servicios import cantidad
-from app.servicios.comun import D365_CERRADAS, Operacion, cargar_preboleta, folio, nombre_unidad
+from app.servicios.comun import (
+    D365_CERRADAS,
+    Operacion,
+    cargar_preboleta,
+    exigir_no_cancelada,
+    folio,
+    nombre_unidad,
+)
 from app.usuario import Usuario
 
 
@@ -52,6 +59,7 @@ def registrar_entrada(
     # Orden de candados en todo el sistema: báscula → carga → preboleta (evita bloqueos mutuos con el motor).
     slot = bloquear_slot(op.con, u)
     pb = cargar_preboleta(op.con, preboleta_id, bloquear=True)
+    exigir_no_cancelada(pb)
     if slot["recepcion_id"] is not None:
         raise Conflicto(f"La báscula de {nombre_unidad(op.con, u)} está ocupada.", codigo="bascula_ocupada")
 
@@ -122,8 +130,48 @@ def _cargar_recepcion(con: Conexion, recepcion_id: int) -> dict[str, Any]:
     return dict(fila)
 
 
+def _exigir_carga_suelta(con: Conexion, usuario: Usuario, r: dict[str, Any], pb: dict[str, Any]) -> None:
+    """
+    Fuera de báscula solo se cancela una carga SUELTA: vigente, sin boleta, sin conciliación pendiente y con la
+    preboleta abierta. Solo un Admin: nadie más puede saber si ese camión de verdad no se pesó.
+    """
+    if r["cancelada_at"] is not None:
+        raise Conflicto("La carga ya está cancelada.", codigo="carga_cancelada")
+    if r["boleta_id"] is not None:
+        raise Conflicto(
+            "Solo se cancela antes de la 1ra pesada (camión en báscula). Después, se cancela la boleta en D365.",
+            codigo="fuera_de_bascula",
+        )
+    if not usuario.es_admin:
+        raise AccesoDenegado(
+            "El camión ya no está en báscula: solo un Admin cancela una carga sin boleta.", codigo="sin_permiso"
+        )
+    if por_conciliar(con, r["preboleta_id"], r["id"]):
+        raise Conflicto(
+            "La carga está por conciliar. Resuelve primero la conciliación.", codigo="conciliacion_pendiente"
+        )
+    exigir_no_cancelada(pb)
+    if pb["cerrada_at"] is not None:
+        raise Conflicto("La preboleta está cerrada.", codigo="preboleta_cerrada")
+
+
+def por_conciliar(con: Conexion, preboleta_id: int, recepcion_id: int | None = None) -> bool:
+    """La preboleta (o esa carga) tiene una boleta pendiente de conciliar."""
+    fila = con.execute(
+        "SELECT 1 FROM preboletas.incidencias WHERE preboleta_id = %s AND estado = 'pendiente' "
+        "AND tipo IN ('proveedor_distinto', 'cambio_proveedor') "
+        "AND (%s::bigint IS NULL OR recepcion_id = %s) LIMIT 1",
+        (preboleta_id, recepcion_id, recepcion_id),
+    ).fetchone()
+    return fila is not None
+
+
 def cancelar_entrada(op: Operacion, usuario: Usuario, recepcion_id: int, motivo: str) -> None:
-    """Solo antes de la 1ra pesada (camión en báscula). Después, se cancela la boleta en D365."""
+    """
+    Antes de la 1ra pesada (camión en báscula): el basculista de la unidad o un Admin; libera la báscula.
+    Fuera de báscula: solo un Admin y solo una carga suelta (ver _exigir_carga_suelta). Con boleta, se cancela
+    la boleta en D365.
+    """
     fila = op.con.execute(
         "SELECT unidad_negocio_id FROM preboletas.recepciones WHERE id = %s", (recepcion_id,)
     ).fetchone()
@@ -133,17 +181,16 @@ def cancelar_entrada(op: Operacion, usuario: Usuario, recepcion_id: int, motivo:
         raise AccesoDenegado("Solo el basculista de la unidad o un Admin.", codigo="fuera_de_unidad")
     slot = bloquear_slot(op.con, fila["unidad_negocio_id"])
     r = _cargar_recepcion(op.con, recepcion_id)
-    if slot["recepcion_id"] != r["id"]:
-        raise Conflicto(
-            "Solo se cancela antes de la 1ra pesada (camión en báscula). Después, se cancela la boleta en D365.",
-            codigo="fuera_de_bascula",
-        )
+    pb = cargar_preboleta(op.con, r["preboleta_id"], bloquear=True)
+    en_bascula = slot["recepcion_id"] == r["id"]
+    if not en_bascula:
+        _exigir_carga_suelta(op.con, usuario, r, pb)
     motivo = motivo.strip()
     if not motivo:
         raise SolicitudInvalida("El motivo es obligatorio.")
-    pb = cargar_preboleta(op.con, r["preboleta_id"], bloquear=True)
-    # Primero se libera el slot: el trigger no deja que una recepción cancelada lo ocupe.
-    liberar_slot(op, r["unidad_negocio_id"])
+    if en_bascula:
+        # Primero se libera el slot: el trigger no deja que una recepción cancelada lo ocupe.
+        liberar_slot(op, r["unidad_negocio_id"])
     op.con.execute(
         "UPDATE preboletas.recepciones SET cancelada_at = now(), cancelada_por_id = %s, motivo_cancelacion = %s "
         "WHERE id = %s",
@@ -158,11 +205,15 @@ def cancelar_entrada(op: Operacion, usuario: Usuario, recepcion_id: int, motivo:
     op.mov(
         "entrada_cancelada",
         r["unidad_negocio_id"],
-        f"{folio(pb['id'])}: entrada de {r['cajas_declaradas']} cajas cancelada. {motivo}",
+        f"{folio(pb['id'])}: {'entrada' if en_bascula else 'carga sin boleta'} de {r['cajas_declaradas']} cajas "
+        f"cancelada. {motivo}",
         preboleta_id=pb["id"],
         recepcion_id=r["id"],
     )
     cantidad.reevaluar(op, pb)
+    if not en_bascula:
+        # Era la que impedía el cierre automático: si las demás ya tienen su 2da pesada, se cierra ahora.
+        cantidad.evaluar_cierre(op, pb)
     cantidad.evento_preboleta(op, pb)
 
 
@@ -202,6 +253,7 @@ def corregir_cajas(op: Operacion, usuario: Usuario, recepcion_id: int, cajas: in
         (cajas, antes, usuario.colaborador_id, r["id"]),
     )
     pb = cargar_preboleta(op.con, r["preboleta_id"], bloquear=True)
+    exigir_no_cancelada(pb)
     op.mov(
         "cajas_corregidas",
         r["unidad_negocio_id"],

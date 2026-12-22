@@ -218,7 +218,10 @@ class PreboletaResumen(BaseModel):
     cajas_minimas: int
     cajas_maximas: int
     multiples_cargas: bool
-    estado: Literal["pendiente", "en_bascula", "en_proceso", "terminado", "terminado_con_incidencias"]
+    estado: Literal["pendiente", "en_bascula", "en_proceso", "terminado", "cancelada"]
+    con_incidencia: bool = Field(
+        description="Terminada con sobre-entrega, faltante o cierre a mano sin cancelar. Las de conciliación, no."
+    )
     cargas: int
     cajas_acumuladas: int
     kg_recibidos: float
@@ -282,7 +285,8 @@ class PreboletaCompleta(PreboletaResumen):
     proveedor_unidad_id: int | None
     proveedor_unidad: str | None
     creado_por: str | None
-    cerrada_por: str | None
+    cerrada_por: str | None = Field(description="Quién la cerró a mano o la canceló. Vacío = se cerró sola.")
+    motivo_cancelacion: str | None = Field(description="Solo si está cancelada.")
     precio_pactado_kg: float | None
     tipo_pago_id: int | None
     tipo_pago_dia_id: int | None
@@ -330,6 +334,10 @@ class Recepcion(BaseModel):
     en_bascula: bool
     propuesta_pendiente: bool
     por_conciliar: bool
+    puede_cancelar: bool = Field(
+        description="En báscula: el basculista de la unidad o un Admin. Fuera de báscula: solo un Admin, si la carga "
+        "no tiene boleta ni conciliación pendiente y la preboleta está abierta."
+    )
 
 
 class IncidenciaPreboleta(BaseModel):
@@ -427,10 +435,18 @@ class Acciones(BaseModel):
     proponer_precio: bool
     proponer_precio_carga: bool
     multiples_cargas: bool
-    cerrar_a_mano: bool
+    cerrar_a_mano: bool = Field(description="Su comprador o un Admin, abierta y con alguna boleta ligada.")
+    cancelar: bool = Field(description="Su comprador o un Admin, abierta y sin cargas vigentes.")
     cambiar_comprador: bool
     operar_bascula: bool
     editar: bool = Field(description="Su comprador o un Admin, y la preboleta pendiente (sin cargas ni camión).")
+
+
+class Impedimento(BaseModel):
+    """El mismo código y mensaje con que la acción respondería 409."""
+
+    codigo: str
+    mensaje: str
 
 
 class DetallePreboleta(BaseModel):
@@ -441,6 +457,12 @@ class DetallePreboleta(BaseModel):
     movimientos: list[Movimiento]
     bascula: EstadoBasculaPreboleta
     acciones: Acciones
+    impedimento_cancelar: Impedimento | None = Field(
+        default=None,
+        description="Por qué no se puede cancelar ahora: preboleta_en_bascula, preboleta_con_boletas, "
+        "conciliacion_pendiente o carga_sin_boleta. Solo para su comprador o un Admin y con la preboleta abierta; "
+        "si no, vacío.",
+    )
 
 
 class EdicionPreboleta(BaseModel):
@@ -454,6 +476,13 @@ class EdicionPreboleta(BaseModel):
     )
     tipo_caja_id: int | None = Field(
         default=None, description="Activa y permitida para la fruta. En kilos, las cajas se recalculan."
+    )
+    producto_codigo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] | None = (
+        Field(
+            default=None,
+            description="Otra fruta: se valida en Dataverse, toma la tolerancia vigente de esa fruta, quita el precio "
+            "y el tipo de pago propios (sigue el del día) y cancela la propuesta de precio pendiente.",
+        )
     )
     fecha_llegada: date | None = Field(
         default=None, description="Comprador: hoy o después; Admin: también fechas pasadas (400 fecha_pasada)."
@@ -488,7 +517,8 @@ class PreboletaPublica(BaseModel):
     unidad: str
     producto_nombre: str
     fecha_llegada: date
-    cerrada: bool
+    cerrada: bool = Field(description="Terminada o cancelada.")
+    cancelada: bool
 
 
 class PreboletaPorQr(BaseModel):

@@ -22,7 +22,7 @@ from psycopg.types.json import Jsonb
 
 from app.bd import Conexion
 from app.config import CLAVE_APP
-from app.errores import NoEncontrado
+from app.errores import Conflicto, NoEncontrado
 from app.usuario import ROL_ADMIN, ROL_BASCULISTA, Usuario
 
 CANAL_EVENTOS = "preboletas_eventos"
@@ -46,7 +46,7 @@ NOMBRE_ESTADO_PB = {
     "en_bascula": "En báscula",
     "en_proceso": "En proceso",
     "terminado": "Terminado",
-    "terminado_con_incidencias": "Terminado con incidencias",
+    "cancelada": "Cancelada",
 }
 
 
@@ -298,3 +298,9 @@ def cargar_preboleta(con: Conexion, preboleta_id: int, *, bloquear: bool = False
     if fila is None:
         raise NoEncontrado("La preboleta no existe.")
     return dict(fila)
+
+
+def exigir_no_cancelada(pb: dict[str, Any]) -> None:
+    """Una preboleta cancelada no se reabre ni se modifica: toda acción que la cambie pasa por aquí."""
+    if pb["resultado_cierre"] == "cancelada":
+        raise Conflicto(f"{folio(pb['id'])} está cancelada: ya no se puede modificar.", codigo="preboleta_cancelada")

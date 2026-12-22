@@ -53,7 +53,8 @@ def _si_no(nombre: str) -> Callable[[dict[str, Any]], Any]:
 # Las fechas *_mx ya vienen en hora de México y sin zona (Excel no guarda zonas).
 _COLUMNAS = (
     Columna("Folio", _campo("folio"), ancho=11),
-    Columna("Estado", lambda f: NOMBRE_ESTADO_PB.get(f["estado"], f["estado"]), ancho=24),
+    Columna("Estado", lambda f: NOMBRE_ESTADO_PB.get(f["estado"], f["estado"]), ancho=14),
+    Columna("Incidencia", _si_no("con_incidencia"), ancho=12),
     Columna("Atrasada", _si_no("atrasada"), ancho=10),
     Columna("Unidad", _campo("unidad"), ancho=13),
     Columna("Cuenta", _campo("proveedor_cuenta"), ancho=11),

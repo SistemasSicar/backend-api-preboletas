@@ -203,10 +203,11 @@ def guardar_precio(
         f"Precio del {fecha.isoformat()} de {fruta.nombre} en {unidad}: {antes_txt} → {dinero(precio)} {tipo_nombre}",
     )
 
-    # Las preboletas de esa unidad, fruta y fecha sin precio propio siguen al precio del día.
+    # Las preboletas de esa unidad, fruta y fecha sin precio propio siguen al precio del día (las canceladas ya no).
     siguen = con.execute(
         "SELECT id, comprador_id FROM preboletas.preboletas WHERE unidad_negocio_id = %s AND producto_codigo = %s "
-        "AND fecha_llegada = %s AND precio_pactado_kg IS NULL AND tipo_pago_id IS NULL",
+        "AND fecha_llegada = %s AND precio_pactado_kg IS NULL AND tipo_pago_id IS NULL "
+        "AND resultado_cierre IS DISTINCT FROM 'cancelada'",
         (unidad_negocio_id, fruta.codigo, fecha),
     ).fetchall()
     for pb in siguen:

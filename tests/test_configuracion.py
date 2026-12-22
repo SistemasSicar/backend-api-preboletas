@@ -345,7 +345,8 @@ def test_push_solo_lleva_tipo_de_aviso_y_folio(esc: Escenario) -> None:
     esc.entrada(pb["id"], 10)  # faltante → Incidencia de cantidad
     esc.e.procesar(esc.e.boleta(YUC, "MP2520", bruto="7780", tara="7600"))  # 10 cajas de 18 kg; libera la báscula
     # La única carga completó su boleta: se cerró sola con incidencias. El cierre a mano, en otra.
-    pb2 = esc.crear_preboleta()
+    pb2 = esc.crear_preboleta(multiples_cargas=True)
+    esc.carga_completa(pb2["id"], 40)
     observacion = "Pagó $9.99 en efectivo, 37 cajas y 512 kg de MP2520"
     r = esc.e.cliente.post(
         f"/preboletas/{pb2['id']}/cierre-manual", json={"observacion": observacion}, headers=esc.comprador["h"]

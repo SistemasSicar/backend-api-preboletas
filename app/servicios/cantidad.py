@@ -9,8 +9,8 @@ Reglas (del prototipo, con las correcciones acordadas en el plan):
     PENDIENTE (cada carga es un hecho nuevo); al reevaluar, si no hay ninguna VIGENTE.
   * Faltante: el acumulado queda abajo del mínimo en una preboleta de UNA carga (sin múltiples
     cargas), al entrar a báscula o al cerrar. Hay como máximo una vigente (índice único en la base).
-    Al cerrar A MANO abajo del mínimo (con o sin cargas) el faltante queda autorizado por quien cerró.
-  * Una incidencia autorizada o rechazada sigue contando: la preboleta cierra "con incidencias".
+    Al cerrar A MANO abajo del mínimo el faltante queda autorizado por quien cerró.
+  * Una incidencia autorizada o rechazada sigue contando: la preboleta terminada lleva la marca `con_incidencia`.
   * Nunca frenan la operación.
 """
 
@@ -27,6 +27,7 @@ from app.servicios.comun import (
     admins,
     basculistas,
     cargar_preboleta,
+    exigir_no_cancelada,
     folio,
 )
 from app.usuario import Usuario
@@ -183,20 +184,23 @@ def cancelar_incidencias(op: Operacion, where: str, params: tuple[Any, ...], mot
         cancelar_incidencia(op, dict(inc), motivo)
 
 
-def resultado_cierre(con: Conexion, preboleta_id: int) -> str:
-    """terminado_con_incidencias si hay incidencias vigentes (no canceladas) de cantidad o de cierre a mano."""
+def tiene_incidencia(con: Conexion, preboleta_id: int) -> bool:
+    """
+    Hay incidencias vigentes (no canceladas) de cantidad o de cierre a mano. En una preboleta terminada es la
+    marca `con_incidencia`, que calcula v_preboletas con esta misma regla.
+    """
     fila = con.execute(
         "SELECT 1 FROM preboletas.incidencias WHERE preboleta_id = %s "
         "AND tipo IN ('sobre_entrega', 'faltante', 'cierre_manual') AND estado <> 'cancelada' LIMIT 1",
         (preboleta_id,),
     ).fetchone()
-    return "terminado_con_incidencias" if fila else "terminado"
+    return fila is not None
 
 
 def reevaluar(op: Operacion, pb: dict[str, Any]) -> None:
     """
     Después de cualquier cambio en las cargas: cancela las incidencias de cantidad que ya no
-    aplican, crea la sobre-entrega si hace falta y, si la preboleta está cerrada, recalcula su resultado.
+    aplican y crea la sobre-entrega si hace falta. La marca de una preboleta cerrada se recalcula sola (vista).
     """
     a = acumulado(op.con, pb["id"])
     pendientes = op.con.execute(
@@ -216,40 +220,30 @@ def reevaluar(op: Operacion, pb: dict[str, Any]) -> None:
             (pb["id"],),
         ).fetchone()
         crear_incidencia_cantidad(op, pb, "sobre_entrega", boleta_id=ultima["boleta_id"] if ultima else None)
-    if pb["cerrada_at"] is not None:
-        nuevo = resultado_cierre(op.con, pb["id"])
-        if nuevo != pb["resultado_cierre"]:
-            op.con.execute("UPDATE preboletas.preboletas SET resultado_cierre = %s WHERE id = %s", (nuevo, pb["id"]))
-            pb["resultado_cierre"] = nuevo
-            op.mov(
-                "preboleta_cerrada",
-                pb["unidad_negocio_id"],
-                f"{folio(pb['id'])}: resultado recalculado a {NOMBRE_ESTADO_PB[nuevo]}",
-                preboleta_id=pb["id"],
-                sistema=True,
-            )
-            _evento_pb(op, pb)
 
 
-def cerrar(op: Operacion, pb: dict[str, Any], resultado: str, *, manual: bool) -> None:
+def cerrar(op: Operacion, pb: dict[str, Any], *, manual: bool) -> None:
+    """Siempre queda «Terminado»; si tiene incidencias vigentes se dice en la bitácora y se avisa."""
     fila = op.con.execute(
-        "UPDATE preboletas.preboletas SET cerrada_at = now(), cerrada_por_id = %s, resultado_cierre = %s "
+        "UPDATE preboletas.preboletas SET cerrada_at = now(), cerrada_por_id = %s, resultado_cierre = 'terminado' "
         "WHERE id = %s RETURNING cerrada_at",
-        (op.quien if manual else None, resultado, pb["id"]),
+        (op.quien if manual else None, pb["id"]),
     ).fetchone()
     assert fila is not None
-    pb.update(cerrada_at=fila["cerrada_at"], resultado_cierre=resultado)
+    pb.update(cerrada_at=fila["cerrada_at"], resultado_cierre="terminado")
     a = acumulado(op.con, pb["id"])
+    con_incidencia = tiene_incidencia(op.con, pb["id"])
     modo = "a mano" if manual else "automáticamente"
     op.mov(
         "preboleta_cerrada",
         pb["unidad_negocio_id"],
-        f"{folio(pb['id'])} cerrada {modo}: {NOMBRE_ESTADO_PB[resultado]} ({a} cajas)",
+        f"{folio(pb['id'])} cerrada {modo}: {NOMBRE_ESTADO_PB['terminado']}"
+        f"{', con incidencias' if con_incidencia else ''} ({a} cajas)",
         preboleta_id=pb["id"],
         sistema=not manual,
     )
-    _evento_pb(op, pb, estado=resultado)
-    if resultado == "terminado_con_incidencias":
+    _evento_pb(op, pb, estado="terminado")
+    if con_incidencia:
         op.notificar(
             [pb["comprador_id"], *admins(op.con)],
             f"{folio(pb['id'])} se cerró con incidencias.",
@@ -262,7 +256,9 @@ def reabrir(op: Operacion, pb: dict[str, Any], razon: str, **refs: Any) -> None:
     """
     Reabre una preboleta cerrada (llegó otra carga, se concilió una boleta o D365 canceló una).
     Siempre cancela el faltante y el cierre a mano vigentes: se calcularon con un cierre que ya no aplica.
+    Una cancelada nunca se reabre: cada acción lo revisa antes y aquí está la última defensa.
     """
+    exigir_no_cancelada(pb)
     if pb["cerrada_at"] is None:
         return
     op.con.execute(
@@ -316,19 +312,18 @@ def evaluar_cierre(op: Operacion, pb: dict[str, Any]) -> None:
         if a < pb["cajas_minimas"]:
             if not incidencia_vigente(op.con, pb["id"], "faltante"):
                 crear_incidencia_cantidad(op, pb, "faltante")
-            cerrar(op, pb, "terminado_con_incidencias", manual=False)
-            return
     elif a < pb["cajas_negociadas"]:
         return
-    cerrar(op, pb, resultado_cierre(op.con, pb["id"]), manual=False)
+    cerrar(op, pb, manual=False)
 
 
 def cierre_manual(op: Operacion, usuario: Usuario, preboleta_id: int, observacion: str) -> None:
     """
     El comprador (o un Admin) cierra aunque no se complete lo negociado. Siempre queda una
-    incidencia informativa 'cierre_manual' (nace 'registrada').
+    incidencia informativa 'cierre_manual' (nace 'registrada'). Solo con alguna boleta ligada: sin boletas,
+    la preboleta se cancela (preboletas.cancelar).
 
-    Abajo del mínimo (con o sin cargas) también queda un faltante, pero ya AUTORIZADO por quien cerró,
+    Abajo del mínimo también queda un faltante, pero ya AUTORIZADO por quien cerró,
     con "Autorizado al cerrar a mano: <observación>": no se avisa "Faltante en…" porque no queda nada
     por decidir. Si ya había un faltante PENDIENTE (nació al entrar a báscula), se autoriza igual; uno
     ya autorizado o rechazado no se toca. El cierre automático no cambia: su faltante nace pendiente.
@@ -336,11 +331,13 @@ def cierre_manual(op: Operacion, usuario: Usuario, preboleta_id: int, observacio
     pb = cargar_preboleta(op.con, preboleta_id, bloquear=True)
     if not usuario.es_dueno(pb["comprador_id"]):
         raise AccesoDenegado("Solo su comprador o un Admin cierran a mano.")
+    exigir_no_cancelada(pb)
     if pb["cerrada_at"] is not None:
         raise Conflicto("La preboleta ya está cerrada.", codigo="preboleta_cerrada")
     bloqueo = op.con.execute(
         """
         SELECT bool_or(s.recepcion_id IS NOT NULL)                                       AS en_bascula,
+               bool_or(r.boleta_id IS NOT NULL)                                          AS con_boleta,
                bool_or(r.boleta_id IS NOT NULL AND b.estado IS DISTINCT FROM 'completada') AS sin_segunda
           FROM preboletas.recepciones r
           LEFT JOIN preboletas.slots_bascula s ON s.recepcion_id = r.id
@@ -352,6 +349,8 @@ def cierre_manual(op: Operacion, usuario: Usuario, preboleta_id: int, observacio
     assert bloqueo is not None
     if bloqueo["en_bascula"]:
         raise Conflicto("Hay un camión de esta preboleta en la báscula.", codigo="cierre_bloqueado")
+    if not bloqueo["con_boleta"]:
+        raise Conflicto("No tiene boletas ligadas: cancélala en lugar de cerrarla a mano.", codigo="cierre_sin_boletas")
     if bloqueo["sin_segunda"]:
         raise Conflicto("Hay boletas sin 2da pesada.", codigo="cierre_bloqueado")
     obs = observacion.strip()
@@ -408,7 +407,7 @@ def cierre_manual(op: Operacion, usuario: Usuario, preboleta_id: int, observacio
         incidencia_id=inc_id,
         excluir_a_quien_actua=True,
     )
-    cerrar(op, pb, "terminado_con_incidencias", manual=True)
+    cerrar(op, pb, manual=True)
 
 
 def resolver_incidencia_cantidad(

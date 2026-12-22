@@ -136,7 +136,16 @@ def test_pagina_publica_del_qr(esc: Escenario) -> None:
     publico = r.json()
     assert publico["folio"] == pb["folio"]
     # Nada de cajas, kilos, precios ni comprador.
-    assert set(publico) == {"folio", "proveedor_nombre", "unidad", "producto_nombre", "fecha_llegada", "cerrada"}
+    assert set(publico) == {
+        "folio",
+        "proveedor_nombre",
+        "unidad",
+        "producto_nombre",
+        "fecha_llegada",
+        "cerrada",
+        "cancelada",
+    }
+    assert (publico["cerrada"], publico["cancelada"]) == (False, False)
     assert esc.e.cliente.get("/publico/qr/no-es-uuid").status_code == 404
 
 
