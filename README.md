@@ -198,8 +198,24 @@ tests/               pytest contra PostgreSQL temporal
 - **Prioridad de los push:** todos salen con `priority: "high"` y `channelId: "avisos"` (`CANAL_ANDROID`), el canal
   de importancia alta que crea la app. `tests/test_push_prioridad.py` cuida, de punta a punta, que los de
   incidencias de cantidad (nueva, autorizada y rechazada) nunca la pierdan.
-- **Faltante del cierre a mano** (`POST /preboletas/{id}/cierre-manual`): si queda debajo del mínimo (con o sin
-  cargas), quien cierra acepta el faltante:
+- **Estado y marca de incidencia** (migraciones 0008 y 0009 de DB Core): `estado` es `pendiente`, `en_bascula`,
+  `en_proceso`, `terminado` o `cancelada`. `con_incidencia` dice si una **terminada** tiene sobre-entrega, faltante o
+  cierre a mano sin cancelar (las de conciliación no cuentan). La calcula `v_preboletas`; no se guarda.
+- **Cancelar preboleta** (`POST /preboletas/{id}/cancelar`, cuerpo `{motivo}`): su comprador o un Admin, y **solo sin
+  cargas vigentes** (las canceladas no cuentan). Nunca cancela una carga por su cuenta. No se deshace.
+  - Si no se puede, 409: `preboleta_en_bascula` (cancela primero la entrada), `preboleta_con_boletas` (ciérrala a mano),
+    `conciliacion_pendiente`, `carga_sin_boleta` (la revisa y cancela un Admin), `preboleta_cerrada`,
+    `preboleta_cancelada` o `propuesta_en_uso` (alguien está resolviendo su propuesta: reintentar).
+  - Cancela sus propuestas e incidencias de cantidad pendientes, deja el movimiento `preboleta_cancelada` y avisa al
+    comprador y a los Admin, sin quien canceló.
+  - Una cancelada **no se reabre ni se modifica**: toda acción responde 409 `preboleta_cancelada`
+    (`comun.exigir_no_cancelada`). Tampoco entra por QR, ni es candidata en Conciliación, ni cuenta para la sugerencia
+    del proveedor. La página pública del QR trae `cancelada: true`.
+- **Cancelar una carga** (`POST /recepciones/{id}/cancelar`): en báscula, el basculista de la unidad o un Admin. Fuera de
+  báscula, **solo un Admin** y solo una carga suelta: sin boleta, sin conciliación pendiente y con la preboleta abierta.
+  Cada carga del detalle trae `puede_cancelar`. Si las demás cargas ya están completas, la preboleta se cierra sola.
+- **Cerrar a mano** (`POST /preboletas/{id}/cierre-manual`): solo con alguna boleta ligada (si no, 409
+  `cierre_sin_boletas`: se cancela). Si queda debajo del mínimo, quien cierra acepta el faltante:
   - Se crea **ya autorizado**, resuelto por quien cerró en ese momento, con el comentario
     `Autorizado al cerrar a mano: <observación>`. Si ya había un faltante **pendiente** (nació al entrar a báscula),
     se autoriza igual. Uno ya autorizado o rechazado no se toca.
@@ -220,17 +236,18 @@ tests/               pytest contra PostgreSQL temporal
     unidad afectada. Una caja nueva nace permitida en todas las unidades (como dejó la 0007 a las que ya existían).
   - Se revisa al crear y, al editar, solo si cambia la caja (contra la unidad de la preboleta).
 - **Sugerencia al elegir el proveedor** (`GET /proveedores/{cuenta}/sugerencia`): unidad, fruta, caja y tipo de
-  negociación (kilos o cajas) de su última preboleta. La caja, solo si sigue activa, permitida para la fruta y
+  negociación (kilos o cajas) de su última preboleta no cancelada. La caja, solo si sigue activa, permitida para la fruta y
   permitida en la unidad sugerida (sin unidad sugerida, no se sugiere caja). La cantidad nunca se llena.
 - **Fecha de llegada** (al crear y al editar): el Comprador usa hoy o una fecha futura (hora de México); una fecha
   anterior responde 400 `fecha_pasada`. El Admin puede usar cualquier fecha, también pasadas (por ejemplo, para crear
   tarde una preboleta y conciliar una boleta que quedó sin preboleta). Vacía al crear = hoy.
-- **Editar preboleta** (`PATCH /preboletas/{id}`, cuerpo `{tipo_negociacion?, cantidad?, tipo_caja_id?, fecha_llegada?}`,
-  todo opcional; lo que no se manda no cambia):
+- **Editar preboleta** (`PATCH /preboletas/{id}`, cuerpo
+  `{tipo_negociacion?, cantidad?, tipo_caja_id?, fecha_llegada?, producto_codigo?}`, todo opcional; lo que no se manda
+  no cambia):
   - **Quién:** el comprador dueño o un Admin. Otro comprador no la ve (404); el basculista, aunque la vea, nunca edita (403).
   - **Cuándo:** solo con la preboleta `pendiente`: sin cargas activas (las canceladas no cuentan, igual que en
-    `v_preboletas`) y sin camión en báscula. Si no, 409 `preboleta_con_cargas`, `preboleta_en_bascula` o
-    `preboleta_cerrada`. Toma la báscula de la unidad antes que la preboleta (orden de candados), así no entra un
+    `v_preboletas`) y sin camión en báscula. Si no, 409 `preboleta_con_cargas`, `preboleta_en_bascula`,
+    `preboleta_cerrada` o `preboleta_cancelada`. Toma la báscula de la unidad antes que la preboleta (orden de candados), así no entra un
     camión mientras se revisa.
   - **Qué:** cantidad y tipo de negociación (si cambia el tipo, hay que mandar la cantidad; conversión kilos ↔ cajas
     igual que al crear), caja (activa y permitida para la fruta y la unidad de la preboleta, `caja_no_permitida`, solo si cambia; en kilos las cajas se recalculan
@@ -239,9 +256,13 @@ tests/               pytest contra PostgreSQL temporal
   - **Precio:** no se copia. `v_preboletas` toma precio y tipo de pago del día de la fecha de llegada para lo que la
     preboleta no tenga propio: si sigue el precio del día, con la nueva fecha toma el de ese día (o queda sin precio y
     lo toma cuando se capture); con precio propio lo conserva. Una propuesta pendiente sigue pendiente.
+  - **Otra fruta** (`producto_codigo`): se valida en Dataverse solo si cambia (si no responde, 503 y nada se guarda).
+    Toma la tolerancia **vigente** de esa fruta (400 `sin_tolerancia` si no hay); la caja, cambie o no, debe estar
+    permitida para ella (400 `caja_no_permitida`). Se quitan el precio y el tipo de pago propios (sigue el del día) y se
+    cancela la propuesta pendiente (409 `propuesta_en_uso` si alguien la está resolviendo).
   - **Bitácora:** un movimiento por campo que cambió, con antes y después en la descripción y en `datos`:
-    `tipo_negociacion`, `cantidad_preboleta`, `caja_preboleta`, `fecha_preboleta`, y `precio_preboleta` si el cambio
-    de fecha movió el precio o el tipo de pago vigentes. Sin cambios reales: 200 sin movimientos.
+    `fruta_preboleta`, `tipo_negociacion`, `cantidad_preboleta`, `caja_preboleta`, `fecha_preboleta`, y
+    `precio_preboleta` si el cambio de fecha o de fruta movió el precio o el tipo de pago vigentes. Sin cambios reales: 200 sin movimientos.
   - El detalle trae `acciones.editar` (dueño o Admin, y `pendiente`) y al guardar sale `preboleta.actualizada`.
 - **Listas que se cortan: `X-Total-Count`.** `GET /incidencias`, `GET /propuestas`, `GET /notificaciones` y
   `GET /notificaciones/envios` aceptan `limite` y `desplazamiento` (opcionales) y responden el total que cumple los
@@ -249,7 +270,7 @@ tests/               pytest contra PostgreSQL temporal
   cambian (300, 300, 50 y 100), así que la app móvil no se entera.
 - **Filtros de la lista** (`GET /preboletas`), todos opcionales y combinables: `folio` (`PB-0012`, `pb 12` o `12`,
   exacto; si no es un folio, 400), `proveedor` (nombre o cuenta, «contiene»), `proveedor_cuenta` (exacta, la de
-  siempre), `producto_codigo`, `comprador_id`, `unidad_negocio_id`, `estados[]`, `atrasadas`, y `desde`/`hasta`, que
+  siempre), `producto_codigo`, `comprador_id`, `unidad_negocio_id`, `estados[]`, `atrasadas`, `con_incidencia`, y `desde`/`hasta`, que
   aplican a `tipo_fecha`: `llegada` (la programada, por omisión) o `creacion` (día de México). Ni la unidad ni
   `tipo_fecha` solos cuentan como filtro. `primera_carga_at` es la llegada real (primera entrada no cancelada).
   `GET /preboletas/frutas` da las frutas de las preboletas visibles, para el filtro, sin consultar Dataverse.
@@ -284,7 +305,9 @@ tests/               pytest contra PostgreSQL temporal
   fallar la creación de una preboleta). Si Dataverse no responde, revisa solo las frutas que la base ya conoce
   (`dataverse_disponible: false`).
 - **Bitácora:** cada acción deja un `movimiento`, con quién la hizo o "Sistema". Los avisos de tiempo real salen con `pg_notify` en la misma transacción, así nunca se avisa algo que se revirtió.
-- **Orden de candados:** siempre báscula → carga → preboleta. Así ni el motor ni las peticiones se bloquean entre sí.
+- **Orden de candados:** báscula → carga → preboleta → incidencias → propuestas. Así ni el motor ni las peticiones se
+  bloquean entre sí. Autorizar o rechazar una propuesta la toma **antes** que la preboleta; por eso cancelar y cambiar la
+  fruta toman las propuestas sin esperar (`NOWAIT`) y, si alguien las tiene, piden reintentar.
 - **Correcciones al prototipo** (acordadas en el plan):
   1. Una sola sobre-entrega pendiente a la vez.
   2. Al reabrir siempre se cancelan el faltante y el cierre a mano vigentes.
