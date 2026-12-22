@@ -209,6 +209,7 @@ tests/               pytest contra PostgreSQL temporal
   - El detalle avisa desde antes: si una carga lo impide (los cuatro primeros códigos), `acciones.cancelar` es falso e
     `impedimento_cancelar` trae el mismo código y mensaje del 409. Los dos salen de `preboletas.impedimento_cancelar`.
     Solo va para quien podría cancelarla (su comprador o un Admin) y con la preboleta abierta; si no, `null`.
+    En `carga_sin_boleta` el mensaje depende de quién lee: al comprador, que lo pida a un Admin; al Admin, que la cancele.
   - Cancela sus propuestas e incidencias de cantidad pendientes, deja el movimiento `preboleta_cancelada` y avisa al
     comprador y a los Admin, sin quien canceló.
   - Una cancelada **no se reabre ni se modifica**: toda acción responde 409 `preboleta_cancelada`

@@ -413,7 +413,7 @@ def detalle(con: Conexion, cfg: Configuracion, usuario: Usuario, preboleta_id: i
         r["puede_cancelar"] = opera if r["en_bascula"] else (usuario.es_admin and suelta)
     # Solo a quien podría cancelarla: a los demás no se les dice nada.
     podria_cancelar = dueno and abierta
-    impedimento = impedimento_cancelar(con, preboleta_id) if podria_cancelar else None
+    impedimento = impedimento_cancelar(con, usuario, preboleta_id) if podria_cancelar else None
     return {
         "preboleta": datos,
         "recepciones": [dict(r) for r in recepciones],
@@ -950,10 +950,11 @@ def editar(op: Operacion, usuario: Usuario, preboleta_id: int, d: DatosEdicion) 
 # ----------------------------------------------------------------------
 # Cancelar (sin ninguna carga vigente)
 # ----------------------------------------------------------------------
-def impedimento_cancelar(con: Conexion, preboleta_id: int) -> Conflicto | None:
+def impedimento_cancelar(con: Conexion, usuario: Usuario, preboleta_id: int) -> Conflicto | None:
     """
     Qué carga vigente impide cancelar una preboleta abierta (None = se puede). `cancelar` lanza este mismo error y
-    el detalle lo muestra desde antes, así el motivo que se ve y el rechazo nunca dicen cosas distintas.
+    el detalle lo muestra desde antes, así el motivo que se ve y el rechazo nunca dicen cosas distintas. El usuario
+    solo cambia el texto de la carga suelta: un Admin la puede cancelar él mismo.
     """
     cargas = con.execute(
         """
@@ -978,7 +979,10 @@ def impedimento_cancelar(con: Conexion, preboleta_id: int) -> Conflicto | None:
             "Su carga está por conciliar. Resuelve primero la conciliación.", codigo="conciliacion_pendiente"
         )
     return Conflicto(
-        "Tiene una carga sin boleta. Pide a un Admin que la revise y la cancele.", codigo="carga_sin_boleta"
+        "Tiene una carga sin boleta: cancélala primero en la lista de cargas."
+        if usuario.es_admin
+        else "Tiene una carga sin boleta. Pide a un Admin que la revise y la cancele.",
+        codigo="carga_sin_boleta",
     )
 
 
@@ -996,7 +1000,7 @@ def cancelar(op: Operacion, usuario: Usuario, preboleta_id: int, motivo: str) ->
         raise Conflicto("La preboleta ya está cancelada.", codigo="preboleta_cancelada")
     if pb["cerrada_at"] is not None:
         raise Conflicto("La preboleta ya está cerrada: no se puede cancelar.", codigo="preboleta_cerrada")
-    impedimento = impedimento_cancelar(con, pb["id"])
+    impedimento = impedimento_cancelar(con, usuario, pb["id"])
     if impedimento is not None:
         raise impedimento
     motivo = motivo.strip()

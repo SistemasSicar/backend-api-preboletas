@@ -206,6 +206,18 @@ def test_el_detalle_trae_el_mismo_motivo_que_el_409(
     assert d["impedimento_cancelar"] is None and d["acciones"]["cancelar"] is False
 
 
+def test_con_una_carga_suelta_a_cada_quien_lo_que_puede_hacer(esc: Escenario) -> None:
+    """El comprador se lo pide a un Admin; el Admin la cancela él mismo. El detalle y el 409 dicen lo mismo."""
+    pb = esc.crear_preboleta()
+    _suelta(esc, pb["id"])
+    for quien, mensaje in (
+        (esc.comprador, "Tiene una carga sin boleta. Pide a un Admin que la revise y la cancele."),
+        (esc.admin, "Tiene una carga sin boleta: cancélala primero en la lista de cargas."),
+    ):
+        assert esc.detalle(pb["id"], quien)["impedimento_cancelar"]["mensaje"] == mensaje
+        assert _error(esc.cancelar(pb["id"], quien), 409, "carga_sin_boleta") == mensaje
+
+
 def test_sin_impedimento_no_trae_motivo(esc: Escenario) -> None:
     pb = esc.crear_preboleta(multiples_cargas=True)
     d = esc.detalle(pb["id"], esc.comprador)
